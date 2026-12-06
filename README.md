@@ -2,7 +2,31 @@
 
 A local Windows workspace for finding software, AI/ML and data internships and entry-level jobs in India, including remote roles open to applicants in India.
 
-**Project status** · Planning. The first GitHub checkpoint contains the roadmap and source-code inventory. Phase 1 will deliver a local inbox that can import a posting, shortlist it and track an application.
+**Project status** · Phase 1 is available. The local inbox accepts a posting link, pasted description or Greenhouse board. It supports shortlisting, application history, archive, search preferences and SQLite backups.
+
+## Run the local workspace
+
+From the repository folder on Windows with Python 3.11 or newer:
+
+```powershell
+python -m job_search serve --open
+```
+
+The workspace opens at [http://127.0.0.1:8765](http://127.0.0.1:8765). Press **Ctrl+C** in the launch terminal to stop it. The app stores its database in `%LOCALAPPDATA%\JobSearch\workspace.sqlite3` and starts on demand. It has no recurring scan in Phase 1.
+
+1. Add a job using its link or description, or import a public Greenhouse board by entering the employer and board name. For example, `sigmoid` is the board name in `job-boards.greenhouse.io/sigmoid`.
+2. Open a job and set its stage to **Saved**, **Applied** or **Interview**. Each change and note is saved in the application history.
+3. Use **Shortlist**, **Applications** and **Archive** to find jobs by workflow. **Search preferences** records the targets that a later matching phase will use.
+
+To back up the current workspace and open a restored copy:
+
+```powershell
+python -m job_search backup .\job-search-backup.sqlite3
+python -m job_search --db .\job-search-restored.sqlite3 restore .\job-search-backup.sqlite3
+python -m job_search --db .\job-search-restored.sqlite3 serve --open
+```
+
+Backup and restore expect a new destination file. Stop the first server before starting another on the same port.
 
 ## What the app will do
 
@@ -23,3 +47,17 @@ The [build tracker](tracker.md) defines the phases, exit checks and exact integr
 - Run the feature tests and relevant regression checks before committing. Add integration and end-to-end checks when a feature crosses a database, API, Windows task or notification boundary.
 - Commit each verified feature. Push the tested commits to GitHub after the phase exit checks pass.
 - Record verification results and any device or account checks still pending in the tracker.
+
+```powershell
+python -m pip install pytest
+python -m pytest -q
+```
+
+Run the optional browser smoke test with Playwright and Microsoft Edge installed:
+
+```powershell
+python -m pip install playwright
+$env:JOB_SEARCH_BROWSER = 'msedge'
+python -m pytest -q
+Remove-Item Env:JOB_SEARCH_BROWSER
+```

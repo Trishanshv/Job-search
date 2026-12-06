@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 7 December 2026 (IST) · Status **Planning** · Next phase **1 — Core app**
+Last reviewed 7 December 2026 (IST) · Status **Phase 1 complete** · Next phase **2 — Discovery**
 
 ## Goal
 
@@ -112,8 +112,8 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | Phase | Deliverable | Status |
 | --- | --- | --- |
 | 0 | Stop the prototype and record the build plan | Done |
-| 1 | A local app that can import, shortlist and track a posting | Next |
-| 2 | Reliable direct employer discovery and comparison of extra sources | Planned |
+| 1 | A local app that can import, shortlist and track a posting | Done |
+| 2 | Reliable direct employer discovery and comparison of extra sources | Next |
 | 3 | Silent Windows monitoring and phone alerts | Planned |
 | 4 | Local model for fit analysis and ranking | Planned |
 | 5 | Application preparation and follow-up workflow | Planned |
@@ -129,18 +129,20 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 
 ### Phase 1 — Core app and one complete workflow
 
-- [ ] Establish the project, local app-data directory, schema versions, explicit start/stop controls and a localhost dashboard.
-- [ ] Define records for postings, source references, saved searches, preferences, applications, stage events, fit evaluations, alerts and source runs. Keep employer-posted time, first-seen time, last verified time and deadline distinct.
-- [ ] Carry over current search defaults. Expose editable role categories, India and remote preferences, internship/full-time filters and a two-year experience target. Keep ambiguous experience or eligibility visible for review.
-- [ ] Save a minimal editable profile with the user's role targets and work-location preferences. Verified CV claims and document generation can follow once basic intake works.
-- [ ] Implement manual URL or description intake, shortlist, archive and status changes. Import one permitted source and produce an inspectable, bookmarked list. Link each record to its original posting.
-- [ ] Implement repeatable import and backup/restore so existing records and application notes survive schema updates and repeated imports.
+- [x] Establish the local app-data directory, versioned SQLite schema, explicit launch and shutdown, and the localhost dashboard.
+- [x] Store postings, source identities, preferences and application stage events. Keep employer-posted time, first-seen time, last-seen time and deadline distinct.
+- [x] Save editable role, location and experience preferences with India and remote-eligible defaults. Matching, explicit job-type filters and ambiguous eligibility review are Phase 2 work.
+- [x] Implement manual URL or description intake, shortlist, archive and status changes. Import public Greenhouse boards and link to employer postings where a link is available.
+- [x] Implement repeatable imports, backup and restore. Keep prior URLs linked to the same opportunity when an employer updates the URL.
 
-**Exit check.** Import a posting, shortlist it, record an application and move it to interview. Restart the app and verify each event survives. Import the same posting twice and verify the application history is preserved.
+**Verification.** All 31 automated tests passed with the Edge smoke test enabled. The browser run recorded Saved, Applied and Interview, saved a live SQLite backup, restored it into a new database and reopened the interview history. Unit and integration tests cover repeated and concurrent imports, distinct job IDs, an employer URL change, archive and atomic import failure. A live Greenhouse check normalized 44 Sigmoid postings. The review also reproduced and fixed a Chromium form-submission error.
+
+Saved-search and source-run records belong to Phase 2. The durable notification queue belongs to Phase 3. Fit evaluations and CV facts belong to Phases 4 and 5. The prototype scheduled task is disabled.
 
 ### Phase 2 — Broaden discovery and verify freshness
 
 - [ ] Port the direct Greenhouse, Lever and Ashby connectors. Start with confirmed Indian startup, product and AI employers. Add targeted boards and other permitted feeds based on actual unique matches and successful live checks.
+- [ ] Add persisted saved searches, job-type filters, and a source-run record with complete or partial status. Apply deterministic profile matching and surface ambiguous experience or eligibility for review.
 - [ ] Trial Scout Engine's ATS detection, JSON-LD and new connectors with a small set of employers. Compare fresh unique matches against the existing connectors. Apply the Workable fix and fixture check before enabling that adapter. Use the public career-page fallback where it adds relevant listings.
 - [ ] Validate Himalayas and community feeds against their published terms and live data. Keep a source register with coverage, access method, expected refresh, last successful scan and failure reason.
 - [ ] Support LinkedIn, Indeed, Naukri and Wellfound account alerts through an authorized interface where available or via opt-in ingestion of job-alert emails. Prefer a dedicated label and the smallest practical mailbox scope. Keep pasted links and native saved searches available for authenticated sites.

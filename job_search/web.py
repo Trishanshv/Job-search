@@ -1,0 +1,180 @@
+from html import escape
+from http import HTTPStatus
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import logging
+from pathlib import Path
+import re
+import secrets
+import sqlite3
+from urllib.parse import parse_qs, urlencode, urlsplit
+
+from . import views
+from .db import Store
+from .greenhouse import SourceError, fetch_board
+from .models import Posting
+
+
+MAX_FORM_SIZE = 1_250_000
+JOB_PATH = re.compile(r"/jobs/([1-9][0-9]{0,17})(?:/(stage|archive))?")
+CSS = Path(__file__).with_name("assets") / "style.css"
+
+
+class DashboardServer(ThreadingHTTPServer):
+    def __init__(self, store: Store, port: int):
+        super().__init__(("127.0.0.1", port), DashboardHandler)
+        self.store = store
+        self.token = secrets.token_hex(32)
+        self.hosts = {f"127.0.0.1:{self.server_port}", f"localhost:{self.server_port}"}
+        if self.server_port == 80:
+            self.hosts.update({"127.0.0.1", "localhost"})
+
+
+class DashboardHandler(BaseHTTPRequestHandler):
+    server: DashboardServer
+
+    def setup(self):
+        self.request.settimeout(20)
+        super().setup()
+
+    def log_message(self, fmt, *args):
+        # The inbox search and pasted job details stay out of the request log.
+        return
+
+    def _send(self, status, body=b"", *, media="text/html; charset=utf-8", location=None):
+        if isinstance(body, str):
+            body = body.encode("utf-8")
+        self.send_response(status)
+        self.send_header("Content-Type", media)
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.send_header("Referrer-Policy", "same-origin")
+        self.send_header("Content-Security-Policy",
+                         "default-src 'none'; style-src 'self'; form-action 'self'; "
+                         "base-uri 'none'; frame-ancestors 'none'")
+        if location is not None:
+            self.send_header("Location", location)
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _error(self, status, message):
+        self._send(status, views.layout(HTTPStatus(status).phrase, f"""
+<div class="page-heading"><h1>{HTTPStatus(status).phrase}</h1></div>
+<p>{escape(message)}</p><a class="back" href="/">← Workspace</a>"""))
+
+    def _check_host(self):
+        if len(self.headers.get_all("Host", [])) != 1 or self.headers["Host"].lower() not in self.server.hosts:
+            self._error(421, "Use the local workspace address shown at startup.")
+            return False
+        return True
+
+    def do_GET(self):
+        if not self._check_host():
+            return
+        store, token = self.server.store, self.server.token
+        try:
+            address = urlsplit(self.path)
+            query = parse_qs(address.query, max_num_fields=20)
+            if address.path == "/":
+                view = query.get("view", ["inbox"])[0]
+                if view not in views.VIEWS:
+                    view = "inbox"
+                search = query.get("q", [""])[0][:200]
+                imported = query.get("imported", [""])[0]
+                notice = f"Board imported. {imported} postings processed." if imported.isascii() and imported.isdecimal() else ""
+                self._send(200, views.workspace(store.list_jobs(include_archived=True), token, view, search, notice))
+            elif address.path == "/assets/style.css":
+                self._send(200, CSS.read_bytes(), media="text/css; charset=utf-8")
+            elif address.path == "/health":
+                self._send(200, '{"status":"ok"}', media="application/json")
+            elif address.path == "/settings":
+                self._send(200, views.settings(store.get_preferences(), token, "saved" in query))
+            elif match := JOB_PATH.fullmatch(address.path):
+                job_id = int(match[1])
+                job = store.get_job(job_id) if not match[2] else None
+                if job is None:
+                    self._error(404, "Job not found.")
+                    return
+                self._send(200, views.job_detail(job, store.stage_history(job_id), token))
+            else:
+                self._error(404, "Page not found.")
+        except ValueError:
+            self._error(400, "Invalid workspace address.")
+        except (OSError, sqlite3.Error):
+            logging.exception("Could not read the workspace")
+            self._error(500, "The workspace could not be read. Check the app console.")
+
+    def _form(self):
+        if self.headers.get_content_type() != "application/x-www-form-urlencoded":
+            raise ValueError("Use a workspace form to submit these details.")
+        lengths = self.headers.get_all("Content-Length", [])
+        if len(lengths) != 1 or self.headers.get("Transfer-Encoding"):
+            raise ValueError("Invalid form length.")
+        length = int(lengths[0])
+        if not 0 < length <= MAX_FORM_SIZE:
+            raise ValueError("The form is empty or too large.")
+        body = self.rfile.read(length).decode("utf-8")
+        values = parse_qs(body, keep_blank_values=True, max_num_fields=20, encoding="utf-8", errors="strict")
+        if any(len(items) != 1 for items in values.values()):
+            raise ValueError("The form contains repeated values.")
+        return {key: items[0] for key, items in values.items()}
+
+    def do_POST(self):
+        if not self._check_host():
+            return
+        origin = self.headers.get("Origin")
+        if origin is not None and origin != "http://" + self.headers["Host"].lower():
+            self._error(403, "Submit the form from the local workspace.")
+            return
+        try:
+            fields = self._form()
+            if not secrets.compare_digest(fields.pop("csrf_token", "").encode(), self.server.token.encode()):
+                self._error(403, "Reload the workspace before submitting the form.")
+                return
+            destination = self._apply_form(urlsplit(self.path).path, fields)
+            self._send(303, location=destination)
+        except ValueError as error:
+            self._error(400, str(error))
+        except LookupError as error:
+            self._error(404, str(error))
+        except SourceError as error:
+            self._error(502, str(error))
+        except TimeoutError:
+            self._error(408, "The form took too long to arrive.")
+        except (OSError, sqlite3.Error):
+            logging.exception("Could not update the workspace")
+            self._error(500, "The change could not be saved. Check the app console.")
+
+    def _apply_form(self, path, fields):
+        store = self.server.store
+        if path == "/jobs":
+            posting = Posting(**{name: fields.get(name, "") for name in
+                                ("title", "company", "url", "location", "description")})
+            return f"/jobs/{store.save_posting(posting)}"
+        if path == "/sources/greenhouse":
+            postings = fetch_board(fields.get("token", ""), fields.get("company", ""))
+            ids = store.save_postings(postings)
+            return "/?" + urlencode({"imported": len(ids)})
+        if path == "/settings":
+            try:
+                max_years = int(fields.get("max_years", ""))
+            except ValueError as error:
+                raise ValueError("Enter an experience target from 0 to 30 years.") from error
+            store.save_preferences(fields.get("roles", ""), fields.get("locations", ""), max_years)
+            return "/settings?saved=1"
+        match = JOB_PATH.fullmatch(path)
+        if match and match[2]:
+            job_id = int(match[1])
+            if match[2] == "stage":
+                store.set_stage(job_id, fields.get("stage", ""), fields.get("note", ""))
+            else:
+                archived = fields.get("archived")
+                if archived not in {"0", "1"}:
+                    raise ValueError("Choose whether to archive or restore the job.")
+                store.set_archived(job_id, archived == "1")
+            return f"/jobs/{job_id}"
+        raise LookupError("Page not found.")
+
+
+def create_server(store, port=0):
+    return DashboardServer(store, port)

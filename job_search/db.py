@@ -8,6 +8,7 @@ from .models import Posting, STAGES
 
 APP_ID = 0x4A534541
 SCHEMA_VERSION = 1
+URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
 SCHEMA = """
@@ -109,24 +110,23 @@ class Store:
 
     @staticmethod
     def _save(db, posting: Posting, now: str) -> int:
-        identity = posting.identity
-        if posting.external_id:
-            known = db.execute(
-                """SELECT jobs.identity FROM posting_aliases alias JOIN jobs ON jobs.id = alias.job_id
-                   WHERE alias.source = ? AND alias.external_id = ?""",
-                (posting.source, posting.external_id),
-            ).fetchone()
-            if known and known["identity"] != identity:
-                if not db.execute("SELECT 1 FROM jobs WHERE identity = ?", (identity,)).fetchone():
-                    db.execute("UPDATE jobs SET identity = ? WHERE identity = ?", (identity, known["identity"]))
-                else:
-                    identity = known["identity"]
+        url_identity = posting.identity
+        known = db.execute(
+            """SELECT jobs.identity FROM posting_aliases alias JOIN jobs ON jobs.id = alias.job_id
+               WHERE (alias.source = ? AND alias.external_id = ?)
+                  OR (alias.source = ? AND alias.external_id = ?)
+               ORDER BY alias.source = ? LIMIT 1""",
+            (posting.source, posting.external_id, URL_ALIAS, url_identity, URL_ALIAS),
+        ).fetchone()
+        identity = known["identity"] if known else url_identity
         job_id = db.execute(
             """INSERT INTO jobs(identity, title, company, url, location, description, source,
                                         external_id, posted_at, deadline, first_seen, last_seen)
                        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(identity) DO UPDATE SET
-                           title = excluded.title, company = excluded.company, url = excluded.url,
+                           title = excluded.title, company = excluded.company,
+                           url = CASE WHEN excluded.source = 'manual' AND jobs.source <> 'manual'
+                                      THEN jobs.url ELSE excluded.url END,
                            location = coalesce(nullif(excluded.location, ''), jobs.location),
                            description = coalesce(nullif(excluded.description, ''), jobs.description),
                            source = CASE WHEN excluded.source = 'manual' THEN jobs.source ELSE excluded.source END,
@@ -141,6 +141,7 @@ class Store:
         if posting.external_id:
             db.execute("INSERT OR IGNORE INTO posting_aliases VALUES (?, ?, ?)",
                        (posting.source, posting.external_id, job_id))
+        db.execute("INSERT OR IGNORE INTO posting_aliases VALUES (?, ?, ?)", (URL_ALIAS, url_identity, job_id))
         return job_id
 
     def get_job(self, job_id: int) -> dict | None:

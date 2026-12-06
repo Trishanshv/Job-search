@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 
 import pytest
@@ -94,6 +95,22 @@ def test_provider_id_survives_changed_posting_url(tmp_path):
     assert store.stage_history(job_id)[0]["note"] == "Submitted through employer"
 
 
+def test_replaying_the_old_url_after_provider_redirect_preserves_original_job(tmp_path):
+    store = Store(tmp_path / "workspace.sqlite")
+    store.initialize()
+    original_link = make_posting()
+    posting = replace(original_link, source="greenhouse:example", external_id="101")
+    job_id = store.save_posting(posting)
+    store.set_stage(job_id, "interview", "Interview booked")
+    moved = replace(posting, url="https://example.com/openings/101")
+    assert store.save_posting(moved) == job_id
+
+    assert store.save_posting(original_link) == job_id
+    assert len(store.list_jobs()) == 1
+    assert store.get_job(job_id)["stage"] == "interview"
+    assert store.stage_history(job_id)[0]["note"] == "Interview booked"
+
+
 def test_description_only_intake_has_stable_identity(tmp_path):
     store = Store(tmp_path / "workspace.sqlite")
     store.initialize()
@@ -123,6 +140,19 @@ def test_repeat_import_updates_last_seen_without_rewriting_original_dates(tmp_pa
     assert updated["last_seen"] == seen_again
     assert updated["posted_at"] == posting.posted_at
     assert updated["deadline"] == posting.deadline
+
+
+def test_overlapping_reimports_return_the_same_job(tmp_path):
+    store = Store(tmp_path / "workspace.sqlite")
+    store.initialize()
+    posting = make_posting()
+    from_alert = replace(posting, url=posting.url + "&utm_source=alert")
+
+    with ThreadPoolExecutor(max_workers=2) as users:
+        job_ids = list(users.map(store.save_posting, (posting, from_alert)))
+
+    assert job_ids[0] == job_ids[1]
+    assert [job["id"] for job in store.list_jobs()] == job_ids[:1]
 
 
 def test_distinct_posting_ids_remain_distinct_and_archive_is_reversible(tmp_path):
