@@ -1,0 +1,22 @@
+[
+  {
+    "id": "7010458b-3720-44ab-b34d-01d86ea57d16",
+    "text": "Backend Software Intern",
+    "categories": {
+      "team": "Engineering",
+      "department": "Product Engineering",
+      "location": "Pune, India",
+      "allLocations": ["Pune, India", "Bengaluru, India"],
+      "commitment": "Internship"
+    },
+    "hostedUrl": "https://jobs.lever.co/example/7010458b-3720-44ab-b34d-01d86ea57d16",
+    "applyUrl": "https://jobs.lever.co/example/7010458b-3720-44ab-b34d-01d86ea57d16/apply",
+    "descriptionPlain": "Work with a local team on Python services.",
+    "description": "<p>Work with a local team on Python services.</p>",
+    "lists": [
+      {"text": "Qualifications", "content": "<li>0–2 years of experience</li>"}
+    ],
+    "createdAt": 1796121000000,
+    "workplaceType": "hybrid"
+  }
+]

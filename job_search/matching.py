@@ -1,0 +1,144 @@
+from dataclasses import dataclass
+from difflib import SequenceMatcher
+import re
+
+from .models import job_kind
+
+
+INDIA = re.compile(
+    r"\b(?:india|ind|bengaluru|bangalore|pune|hyderabad|mumbai|chennai|delhi|ncr|noida|gurugram|gurgaon|"
+    r"kolkata|ahmedabad|surat|vadodara|jaipur|indore|bhopal|chandigarh|mohali|coimbatore|kochi|mysuru|"
+    r"lucknow|nagpur|visakhapatnam|bhubaneswar|thiruvananthapuram|assam|karnataka|kerala|telangana|"
+    r"maharashtra|tamil nadu|gujarat|haryana|rajasthan|andhra pradesh|uttar pradesh|west bengal|punjab|"
+    r"odisha|goa|manipur|imphal)\b", re.I
+)
+REMOTE = re.compile(r"\b(?:remote|distributed|work from home|wfh)\b", re.I)
+GLOBAL = re.compile(r"\b(?:worldwide|globally remote|remote globally|anywhere in the world)\b", re.I)
+FOREIGN = re.compile(r"\b(?:u\.?s\.?a?\.?|united states|u\.?k\.?|united kingdom|canada|europe|emea|"
+                     r"australia|singapore|germany)\b", re.I)
+ONLY_FOREIGN = re.compile(r"\b(?:u\.?s\.?a?\.?|united states|u\.?k\.?|united kingdom|canada|europe|emea|"
+                          r"australia|singapore|germany)\s+only\b", re.I)
+JUNIOR = re.compile(r"\b(?:entry[- ]level|junior|jr|new grad(?:uate)?s?|graduate|trainee|fresher|apprentice|"
+                    r"early career|(?:engineer|developer|analyst|sde|swe)[ -](?:i|1))\b", re.I)
+SENIOR = re.compile(r"\b(?:senior|sr|staff|principal|lead|head of|manager|director|"
+                    r"(?:engineer|developer|analyst|sde|swe)[ -](?:ii|iii|iv|[2-9]))\b", re.I)
+YEARS = re.compile(
+    r"(?<![\d.])(\d{1,2}(?:\.\d+)?)(?:\s*(?:–|—|-|to)\s*\d{1,2}(?:\.\d+)?)?\s*\+?\s*years?"
+    r"(?:\s+of)?\s*(?:(?:relevant|professional|industry|work|commercial|practical|software|engineering|"
+    r"hands.on|full.time)\s+){0,3}\s*(?:experience|exp\b)", re.I
+)
+ROLE_GROUPS = {
+    "software engineering": r"software|backend|back.end|frontend|front.end|full.stack|sde|swe|"
+                            r"developer|devops|site reliability|platform engineer|cloud engineer",
+    "ai/ml": r"ai|ml|machine learning|artificial intelligence|llm|nlp|computer vision|deep learning",
+    "data": r"data|analytics|business intelligence",
+}
+OTHER_FUNCTIONS = re.compile(r"\b(?:recruiter|recruitment|sales|marketing|payroll|account executive|"
+                             r"business development|customer service)\b", re.I)
+
+
+@dataclass(frozen=True)
+class Assessment:
+    status: str
+    reason: str
+
+
+def _targets(text):
+    return [value.strip() for value in text.split(",") if value.strip()]
+
+
+def _word(text):
+    return r"(?<!\w)" + r"[\s/-]+".join(re.escape(word) for word in text.split()) + r"(?!\w)"
+
+
+def _location_status(location, preferences):
+    targets = _targets(preferences)
+    remote_targets = [target for target in targets if REMOTE.search(target)]
+    places = [target for target in targets if target not in remote_targets]
+    india_wide = any(target.casefold() in {"india", "anywhere in india"} for target in places)
+    remote = bool(REMOTE.search(location) or GLOBAL.search(location))
+    if remote and ONLY_FOREIGN.search(location):
+        alternatives = [part.strip() for part in location.split(" / ") if INDIA.search(part) and not REMOTE.search(part)]
+        return "match" if alternatives and _location_status(" / ".join(alternatives), ", ".join(places)) == "match" else "exclude"
+    if remote and GLOBAL.search(location):
+        return "match" if remote_targets else "review"
+    if india_wide and INDIA.search(location):
+        return "match"
+    if any(re.search(_word(target), location, re.I) for target in places):
+        return "match"
+    if remote and remote_targets and INDIA.search(location):
+        return "match"
+    if remote and FOREIGN.search(location):
+        return "exclude"
+    if remote or not location or location.casefold() in {"hybrid", "unspecified", "multiple locations"}:
+        return "review"
+    return "exclude"
+
+
+def assess(job, preferences):
+    if job.get("listing_state") == "closed":
+        return Assessment("exclude", "The posting was absent from two complete scans of each known source.")
+    title, location = job["title"], job["location"]
+    description = job.get("description", "")
+    targets = _targets(preferences["roles"])
+    role = bool(targets and any(
+        re.search(r"\b(?:" + ROLE_GROUPS[target.casefold()] + r")\b", title, re.I)
+        if target.casefold() in ROLE_GROUPS else re.search(_word(target), title, re.I)
+        for target in targets
+    ))
+    if OTHER_FUNCTIONS.search(title) or not role:
+        return Assessment("exclude", "The title does not match your target roles.")
+    place = _location_status(location, preferences["locations"])
+    if place == "exclude":
+        return Assessment("exclude", "The stated location is outside your preferences.")
+    if SENIOR.search(title) and not JUNIOR.search(title):
+        return Assessment("exclude", "The title indicates a senior role.")
+    if SENIOR.search(title) and JUNIOR.search(title):
+        return Assessment("review", "The title contains both senior and early-career signals.")
+    minimums = []
+    for match in YEARS.finditer(description):
+        before = description[max(0, match.start() - 32):match.start()]
+        after = description[match.end():match.end() + 25]
+        if re.search(r"(?:up to|at most|maximum(?: of)?|less than)\s*$|"
+                     r"(?:preferred|desirable|bonus|nice to have)(?: qualifications?)?\s*[:–-]\s*$", before, re.I) or re.match(
+                r"\s*(?:is\s+)?(?:preferred|a plus|nice to have)", after, re.I):
+            continue
+        minimums.append(match)
+    if minimums and max(float(match[1]) for match in minimums) > preferences["max_years"]:
+        if any(float(match[1]) <= preferences["max_years"] for match in minimums) and any(
+            re.search(r"\bor\b", description[before.end():after.start()], re.I)
+            for before, after in zip(minimums, minimums[1:])
+        ):
+            return Assessment("review", "The posting gives different experience requirements for alternative qualifications.")
+        return Assessment("exclude", "The description states experience above your target.")
+    if place == "review":
+        return Assessment("review", "Check whether applicants in your location are eligible.")
+    if job.get("listing_state") == "possibly_closed":
+        return Assessment("review", "The latest complete scan did not include this posting.")
+    if minimums or JUNIOR.search(title) or effective_type(job) == "internship":
+        return Assessment("match", "The role, location and early-career signals match your preferences.")
+    return Assessment("review", "The posting does not confirm the experience level.")
+
+
+def effective_type(job):
+    return job_kind(job["title"]) if job.get("job_type", "unknown") == "unknown" else job["job_type"]
+
+
+def filter_jobs(jobs, preferences, keywords="", job_type="all", fit="all"):
+    terms = keywords.casefold().split()
+    return [
+        job for job in jobs
+        if all(term in f"{job['title']} {job['company']} {job['location']}".casefold() for term in terms)
+        and (job_type == "all" or effective_type(job) == job_type)
+        and (fit == "all" or assess(job, preferences).status == fit)
+    ]
+
+
+def duplicate_suggestions(job, candidates):
+    title = " ".join(re.findall(r"\w+", job["title"].casefold()))
+    if not title:
+        return []
+    return [
+        candidate for candidate in candidates
+        if SequenceMatcher(None, title, " ".join(re.findall(r"\w+", candidate["title"].casefold()))).ratio() >= 0.88
+    ][:5]

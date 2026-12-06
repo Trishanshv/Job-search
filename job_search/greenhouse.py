@@ -9,6 +9,7 @@ from .models import Posting
 
 
 MAX_RESPONSE = 12 * 1024 * 1024
+BOARD_HOST = "boards-api.greenhouse.io"
 
 
 class SourceError(RuntimeError):
@@ -76,24 +77,28 @@ def normalize_board(token: str, company: str, payload: dict) -> list[Posting]:
                 title=row["title"], company=company, url=row["absolute_url"], location=location,
                 description=_description(row.get("content") or ""), source=f"greenhouse:{token}",
                 external_id=job_id, posted_at=row.get("first_published") or "",
+                deadline=row.get("application_deadline") or "",
             ).validated())
     except (AttributeError, KeyError, TypeError, ValueError) as error:
         raise SourceError("Greenhouse returned a malformed posting. No jobs were imported.") from error
     return postings
 
 
-def fetch_board(token: str, company: str) -> list[Posting]:
-    token, company = _board_details(token, company)
-    url = f"https://boards-api.greenhouse.io/v1/boards/{token}/jobs?content=true"
+def fetch_payload(url: str, host: str):
     request = Request(url, headers={"Accept": "application/json", "User-Agent": "PersonalJobSearch/0.1"})
     try:
         with urlopen(request, timeout=15) as response:
-            if not response.geturl().startswith("https://boards-api.greenhouse.io/"):
-                raise SourceError("Greenhouse redirected to an unexpected host.")
+            if not response.geturl().startswith(f"https://{host}/"):
+                raise SourceError("The source redirected to an unexpected host.")
             body = response.read(MAX_RESPONSE + 1)
         if len(body) > MAX_RESPONSE:
-            raise SourceError("The Greenhouse response exceeded the import size limit.")
-        data = json.loads(body)
+            raise SourceError("The response exceeded the import size limit.")
+        return json.loads(body)
     except (URLError, TimeoutError, UnicodeError, json.JSONDecodeError, OSError) as error:
-        raise SourceError("Could not load this Greenhouse board. Check the board name and try again.") from error
-    return normalize_board(token, company, data)
+        raise SourceError("Could not load this source. Check the board name or try again.") from error
+
+
+def fetch_board(token: str, company: str) -> list[Posting]:
+    token, company = _board_details(token, company)
+    url = f"https://{BOARD_HOST}/v1/boards/{token}/jobs?content=true"
+    return normalize_board(token, company, fetch_payload(url, BOARD_HOST))

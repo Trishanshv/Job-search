@@ -1,0 +1,29 @@
+{
+  "jobs": [
+    {
+      "id": "bdb39e69-ce8c-426d-8d28-bb5123d90632",
+      "title": "Entry-Level Data Engineer",
+      "location": "Bengaluru, India",
+      "secondaryLocations": [{"location": "Pune, India"}],
+      "department": "Engineering",
+      "team": "Data",
+      "isRemote": true,
+      "workplaceType": "Remote",
+      "employmentType": "FullTime",
+      "descriptionPlain": "Maintain data pipelines. Remote within India.",
+      "descriptionHtml": "<p>Maintain data pipelines. Remote within India.</p>",
+      "publishedAt": "2026-12-02T09:15:00+05:30",
+      "jobUrl": "https://jobs.ashbyhq.com/example/bdb39e69-ce8c-426d-8d28-bb5123d90632",
+      "applyUrl": "https://jobs.ashbyhq.com/example/bdb39e69-ce8c-426d-8d28-bb5123d90632/application",
+      "isListed": true
+    },
+    {
+      "id": "400de301-cc2c-41ba-af85-6737f1dd5540",
+      "title": "Unlisted Internal Role",
+      "location": "Bengaluru, India",
+      "employmentType": "FullTime",
+      "jobUrl": "https://jobs.ashbyhq.com/example/400de301-cc2c-41ba-af85-6737f1dd5540",
+      "isListed": false
+    }
+  ]
+}

@@ -16,6 +16,20 @@ STAGES = {
     "withdrawn": "Withdrawn",
 }
 APPLICATION_STAGES = tuple(STAGES)[3:]
+JOB_TYPES = {
+    "internship": "Internship", "full-time": "Full-time", "part-time": "Part-time",
+    "contract": "Contract", "unknown": "Type unknown",
+}
+FIT_LABELS = {"match": "Match", "review": "Review", "exclude": "Outside preferences"}
+
+
+def job_kind(title: str, employment: str = "") -> str:
+    normalized = re.sub(r"[^a-z]", "", employment.casefold())
+    if normalized in {"intern", "internship"} or re.search(r"\binterns?(?:hip)?\b", title, re.I):
+        return "internship"
+    if normalized.startswith("contract"):
+        return "contract"
+    return {"fulltime": "full-time", "parttime": "part-time", "permanent": "full-time"}.get(normalized, "unknown")
 
 
 def posting_key(url: str) -> str:
@@ -54,6 +68,7 @@ class Posting:
     external_id: str = ""
     posted_at: str = ""
     deadline: str = ""
+    job_type: str = "unknown"
 
     @property
     def identity(self) -> str:
@@ -72,9 +87,12 @@ class Posting:
             raise ValueError("Shorten the title, company or location.")
         if len(url) > 4096 or len(self.description) > 100_000:
             raise ValueError("The job URL or description is too long.")
+        if self.job_type not in JOB_TYPES:
+            raise ValueError("Choose a supported job type.")
         if url:
             posting_key(url)
         elif not self.description.strip():
             raise ValueError("Provide a posting URL or paste the job description.")
         return replace(self, title=title, company=company, url=url, location=location,
+                       job_type=job_kind(title) if self.job_type == "unknown" else self.job_type,
                        description=self.description.strip())

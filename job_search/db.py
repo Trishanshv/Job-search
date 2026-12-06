@@ -1,13 +1,15 @@
 from contextlib import closing, contextmanager
+from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
 import sqlite3
 
-from .models import Posting, STAGES
+from .discovery import STARTER_SOURCES, Scan, Source
+from .models import FIT_LABELS, JOB_TYPES, Posting, STAGES, job_kind
 
 
 APP_ID = 0x4A534541
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
@@ -50,6 +52,45 @@ CREATE TABLE preferences (
     max_years INTEGER NOT NULL CHECK (max_years BETWEEN 0 AND 30)
 );
 """
+DISCOVERY_SCHEMA = """
+ALTER TABLE jobs ADD COLUMN job_type TEXT NOT NULL DEFAULT 'unknown';
+CREATE TABLE sources (
+    id INTEGER PRIMARY KEY,
+    provider TEXT NOT NULL,
+    token TEXT NOT NULL,
+    company TEXT NOT NULL,
+    UNIQUE(provider, token)
+);
+CREATE TABLE source_runs (
+    id INTEGER PRIMARY KEY,
+    source_id INTEGER NOT NULL REFERENCES sources(id),
+    status TEXT NOT NULL CHECK (status IN ('complete', 'partial', 'failed')),
+    count INTEGER NOT NULL,
+    message TEXT NOT NULL,
+    checked_at TEXT NOT NULL
+);
+CREATE INDEX source_runs_by_source ON source_runs(source_id, id);
+CREATE TABLE source_jobs (
+    source_id INTEGER NOT NULL REFERENCES sources(id),
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    external_id TEXT NOT NULL,
+    url TEXT NOT NULL,
+    last_seen TEXT NOT NULL,
+    misses INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (source_id, job_id)
+);
+CREATE INDEX observations_by_job ON source_jobs(job_id, misses);
+CREATE TABLE saved_searches (
+    id INTEGER PRIMARY KEY,
+    name TEXT NOT NULL,
+    keywords TEXT NOT NULL,
+    job_type TEXT NOT NULL,
+    fit TEXT NOT NULL
+);
+"""
+JOB_COLUMNS = """jobs.*, CASE (SELECT min(misses) FROM source_jobs WHERE job_id = jobs.id)
+    WHEN 0 THEN 'open' WHEN 1 THEN 'possibly_closed' WHEN 2 THEN 'closed' ELSE 'unknown'
+    END AS listing_state"""
 
 
 def timestamp() -> str:
@@ -77,14 +118,22 @@ class Store:
                     db.execute(statement)
                 db.execute("INSERT INTO preferences VALUES (1, ?, ?, 2)", (DEFAULT_ROLES, DEFAULT_LOCATIONS))
                 db.execute(f"PRAGMA application_id = {APP_ID}")
-                db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+                db.execute("PRAGMA user_version = 1")
+                version = 1
             else:
                 self._check_schema(db)
+            if version == 1:
+                for statement in DISCOVERY_SCHEMA.strip().rstrip(";").split(";"):
+                    db.execute(statement)
+                db.executemany("UPDATE jobs SET job_type = ? WHERE id = ?",
+                               [(job_kind(row["title"]), row["id"]) for row in db.execute("SELECT id, title FROM jobs")])
+                db.executemany("INSERT INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
+                db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
 
     @staticmethod
     def _check_schema(db) -> None:
-        if (db.execute("PRAGMA application_id").fetchone()[0] != APP_ID
-                or db.execute("PRAGMA user_version").fetchone()[0] != SCHEMA_VERSION):
+        version = db.execute("PRAGMA user_version").fetchone()[0]
+        if db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or version not in {1, SCHEMA_VERSION}:
             raise ValueError("This database does not match the Job Search schema.")
         for table, fields in (
             ("jobs", "id, identity, title, company, url, location, description, source, external_id, "
@@ -96,6 +145,11 @@ class Store:
             db.execute(f"SELECT {fields} FROM {table} LIMIT 0")
         if not db.execute("SELECT 1 FROM preferences WHERE id = 1").fetchone():
             raise ValueError("This database is missing its search preferences record.")
+        if version == SCHEMA_VERSION:
+            db.execute("SELECT job_type FROM jobs LIMIT 0")
+            for table in ("sources", "source_runs", "source_jobs", "saved_searches"):
+                db.execute(f"SELECT id FROM {table} LIMIT 0" if table != "source_jobs"
+                           else "SELECT source_id, job_id, external_id, url, last_seen, misses FROM source_jobs LIMIT 0")
 
     def save_posting(self, posting: Posting) -> int:
         return self.save_postings([posting])[0]
@@ -121,8 +175,8 @@ class Store:
         identity = known["identity"] if known else url_identity
         job_id = db.execute(
             """INSERT INTO jobs(identity, title, company, url, location, description, source,
-                                        external_id, posted_at, deadline, first_seen, last_seen)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                        external_id, posted_at, deadline, first_seen, last_seen, job_type)
+                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(identity) DO UPDATE SET
                            title = excluded.title, company = excluded.company,
                            url = CASE WHEN excluded.source = 'manual' AND jobs.source <> 'manual'
@@ -133,10 +187,11 @@ class Store:
                            external_id = coalesce(nullif(excluded.external_id, ''), jobs.external_id),
                            posted_at = coalesce(nullif(excluded.posted_at, ''), jobs.posted_at),
                            deadline = coalesce(nullif(excluded.deadline, ''), jobs.deadline),
+                           job_type = coalesce(nullif(excluded.job_type, 'unknown'), jobs.job_type),
                            last_seen = excluded.last_seen
                        RETURNING id""",
             (identity, posting.title, posting.company, posting.url, posting.location, posting.description,
-             posting.source, posting.external_id, posting.posted_at, posting.deadline, now, now),
+             posting.source, posting.external_id, posting.posted_at, posting.deadline, now, now, posting.job_type),
         ).fetchone()[0]
         if posting.external_id:
             db.execute("INSERT OR IGNORE INTO posting_aliases VALUES (?, ?, ?)",
@@ -146,15 +201,122 @@ class Store:
 
     def get_job(self, job_id: int) -> dict | None:
         with self._connect() as db:
-            row = db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone()
+            row = db.execute(f"SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,)).fetchone()
             return dict(row) if row else None
 
     def list_jobs(self, include_archived: bool = False) -> list[dict]:
         with self._connect() as db:
             return [dict(row) for row in db.execute(
-                "SELECT * FROM jobs WHERE archived = 0 OR ? ORDER BY last_seen DESC, id DESC",
+                f"SELECT {JOB_COLUMNS} FROM jobs WHERE archived = 0 OR ? ORDER BY last_seen DESC, id DESC",
                 (int(include_archived),),
             )]
+
+    def save_source(self, source: Source) -> int:
+        source = source.validated()
+        with self._connect() as db:
+            return db.execute(
+                """INSERT INTO sources(provider, token, company) VALUES (?, ?, ?)
+                   ON CONFLICT(provider, token) DO UPDATE SET company = excluded.company RETURNING id""",
+                (source.provider, source.token, source.company),
+            ).fetchone()[0]
+
+    def get_source(self, source_id: int) -> Source:
+        with self._connect() as db:
+            row = db.execute("SELECT provider, token, company FROM sources WHERE id = ?", (source_id,)).fetchone()
+            if row is None:
+                raise LookupError("Source not found.")
+            return Source(*row)
+
+    def list_sources(self) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT s.*, r.status, r.count, r.message, r.checked_at,
+                       (SELECT max(checked_at) FROM source_runs WHERE source_id = s.id
+                        AND status = 'complete') AS last_complete
+                FROM sources s LEFT JOIN source_runs r ON r.id = (
+                    SELECT max(id) FROM source_runs WHERE source_id = s.id
+                ) ORDER BY s.company COLLATE NOCASE, s.provider
+            """)]
+
+    def source_runs(self, source_id: int) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT status, count, message, checked_at FROM source_runs
+                   WHERE source_id = ? ORDER BY id DESC""", (source_id,))]
+
+    def job_sources(self, job_id: int) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT sources.company, sources.provider, source_jobs.url, source_jobs.last_seen, source_jobs.misses
+                   FROM source_jobs JOIN sources ON sources.id = source_jobs.source_id
+                   WHERE source_jobs.job_id = ? ORDER BY sources.provider""", (job_id,))]
+
+    def employer_jobs(self, job: dict) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(
+                """SELECT id, title, company, location FROM jobs
+                   WHERE company = ? COLLATE NOCASE AND id <> ? ORDER BY last_seen DESC, id DESC LIMIT 40""",
+                (job["company"], job["id"]))]
+
+    def record_scan(self, source_id: int, scan: Scan) -> int:
+        source = self.get_source(source_id)
+        batch = [replace(posting, source=source.key, company=source.company).validated() for posting in scan.postings]
+        complete = (scan.complete and bool(batch) and all(posting.external_id.strip() for posting in batch)
+                    and len({posting.external_id for posting in batch}) == len(batch))
+        now = timestamp()
+        with self._connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            run_id = db.execute(
+                """INSERT INTO source_runs(source_id, status, count, message, checked_at)
+                   VALUES (?, ?, ?, ?, ?) RETURNING id""",
+                (source_id, "complete" if complete else "partial", len(batch),
+                 scan.message or ("" if complete else "Unable to verify a complete board."), now),
+            ).fetchone()[0]
+            db.execute("CREATE TEMP TABLE seen (job_id INTEGER PRIMARY KEY)")
+            for posting in batch:
+                job_id = self._save(db, posting, now)
+                db.execute(
+                    """INSERT INTO source_jobs(source_id, job_id, external_id, url, last_seen)
+                       VALUES (?, ?, ?, ?, ?) ON CONFLICT(source_id, job_id) DO UPDATE SET
+                       external_id = excluded.external_id, url = excluded.url,
+                       last_seen = excluded.last_seen, misses = 0""",
+                    (source_id, job_id, posting.external_id, posting.url, now),
+                )
+                db.execute("INSERT OR IGNORE INTO seen VALUES (?)", (job_id,))
+            for external_id in scan.unlisted_ids:
+                db.execute("""INSERT OR IGNORE INTO seen SELECT job_id FROM source_jobs
+                              WHERE source_id = ? AND external_id = ?""", (source_id, external_id))
+                db.execute("""UPDATE source_jobs SET misses = 0, last_seen = ?
+                              WHERE source_id = ? AND external_id = ?""", (now, source_id, external_id))
+            if complete:
+                db.execute(
+                    """UPDATE source_jobs SET misses = min(2, misses + 1)
+                       WHERE source_id = ? AND job_id NOT IN (SELECT job_id FROM seen)""", (source_id,))
+        return run_id
+
+    def record_failure(self, source_id: int, message: str) -> None:
+        with self._connect() as db:
+            db.execute("""INSERT INTO source_runs(source_id, status, count, message, checked_at)
+                          VALUES (?, 'failed', 0, ?, ?)""", (source_id, message[:400], timestamp()))
+
+    def save_search(self, name, keywords="", job_type="all", fit="all") -> int:
+        name, keywords = name.strip(), keywords.strip()
+        if not name or len(name) > 80 or len(keywords) > 200:
+            raise ValueError("Enter a search name up to 80 characters and keywords up to 200.")
+        if job_type not in {"all", *JOB_TYPES} or fit not in {"all", *FIT_LABELS}:
+            raise ValueError("Choose a supported job type and match filter.")
+        with self._connect() as db:
+            return db.execute("""INSERT INTO saved_searches(name, keywords, job_type, fit)
+                                 VALUES (?, ?, ?, ?) RETURNING id""", (name, keywords, job_type, fit)).fetchone()[0]
+
+    def list_searches(self) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute("SELECT * FROM saved_searches ORDER BY name COLLATE NOCASE, id")]
+
+    def delete_search(self, search_id: int) -> None:
+        with self._connect() as db:
+            if not db.execute("DELETE FROM saved_searches WHERE id = ?", (search_id,)).rowcount:
+                raise LookupError("Saved search not found.")
 
     def set_stage(self, job_id: int, stage: str, note: str = "") -> None:
         if stage not in STAGES:

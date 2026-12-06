@@ -1,0 +1,93 @@
+import pytest
+
+from job_search.matching import assess, filter_jobs
+
+
+PREFERENCES = {
+    "roles": "Software engineering, AI/ML, Data",
+    "locations": "India, Remote open to India",
+    "max_years": 2,
+}
+
+
+def posting(location, title="Software Engineer Intern", description="Build internal Python services."):
+    return {
+        "title": title,
+        "company": "Example Labs",
+        "location": location,
+        "description": description,
+        "job_type": "internship",
+    }
+
+
+@pytest.mark.parametrize(
+    ("location", "expected"),
+    [
+        ("Pune, India", "match"),
+        ("Remote – India", "match"),
+        ("Remote", "review"),
+        ("Remote – US only", "exclude"),
+    ],
+)
+def test_matching_distinguishes_known_possible_and_ineligible_remote_jobs(location, expected):
+    result = assess(posting(location), PREFERENCES)
+    assert result.status == expected
+    assert result.reason
+
+
+def test_matching_distinguishes_required_and_preferred_experience():
+    required = posting("Pune, India", description="Requires 3 years of experience.")
+    preferred = posting("Pune, India", description="3 years of experience preferred.")
+
+    assert assess(required, PREFERENCES).status == "exclude"
+    assert assess(preferred, PREFERENCES).status == "match"
+
+
+def test_custom_city_preference_does_not_expand_to_the_entire_country():
+    city_only = {**PREFERENCES, "locations": "Pune"}
+    assert assess(posting("Pune, India"), city_only).status == "match"
+    assert assess(posting("Mumbai, India"), city_only).status == "exclude"
+
+
+def test_us_state_abbreviation_in_is_not_india():
+    assert assess(posting("Indianapolis, IN"), PREFERENCES).status == "exclude"
+
+
+def test_cpp_role_preference_can_include_punctuation():
+    cpp_roles = {**PREFERENCES, "roles": "C++"}
+    job = posting("Pune, India", title="Junior C++ Developer")
+    assert assess(job, cpp_roles).status == "match"
+
+
+def test_alternative_qualification_paths_are_not_all_required():
+    job = posting(
+        "Pune, India",
+        title="Software Engineer I",
+        description="Bachelor's degree and 4 years of experience, or master's degree and 1 year of experience.",
+    )
+    assert assess(job, PREFERENCES).status != "exclude"
+
+
+def test_ambiguous_mixed_seniority_title_goes_to_review():
+    job = posting("Pune, India", title="Senior / Junior Software Engineer")
+    assert assess(job, PREFERENCES).status == "review"
+
+
+def test_foreign_remote_restriction_does_not_remove_separate_onsite_india_option():
+    job = posting("Remote (US only) / Bengaluru, India")
+    assert assess(job, PREFERENCES).status == "match"
+
+
+def test_saved_search_filters_keywords_role_type_and_fit_together():
+    fits = posting("Pune, India", title="Backend Software Engineer Intern")
+    uncertain = posting("Remote", title="Backend Software Engineer Intern")
+    full_time = {**posting("Pune, India", title="Backend Software Engineer"), "job_type": "full-time"}
+    other = posting("Pune, India", title="Frontend Software Engineer Intern")
+
+    assert filter_jobs(
+        [fits, uncertain, full_time, other],
+        PREFERENCES,
+        keywords="backend",
+        job_type="internship",
+        fit="match",
+    ) == [fits]
