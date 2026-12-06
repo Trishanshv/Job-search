@@ -1,0 +1,209 @@
+# Job search workspace build tracker
+
+Last reviewed 7 December 2026 (IST) · Status **Planning** · Next phase **1 — Core app**
+
+## Goal
+
+Build one local Windows app for finding, evaluating and tracking internships and entry-level software, AI/ML and data jobs in India, including remote roles open to applicants in India. The daily workflow is **Find → shortlist → check fit → prepare → apply → track**. A strong new match should reach the phone with the application link while the PC is awake. Application materials and profile facts stay on this PC by default.
+
+## What the finished app looks like
+
+- **Job inbox.** See new roles, confirmed duplicates, deadlines and why a role matched. Open the employer's posting and check the source for salary, eligibility or internship-to-full-time conversion when the employer publishes it. Unclear facts stay labelled as unknown.
+- **Phone alerts.** Tap a strong-match notification to open the posting. The local worker runs quietly in the background while the laptop is awake. The source health view shows which feeds ran and when.
+- **Application workspace.** Open a job to get an Ollama-powered fit brief against your CV, identify gaps and generate a tailored CV or answers for review. Save the final package against the job. You submit the application.
+- **Application tracker.** See saved jobs, submissions, assessments, interviews, offers and follow-ups in one timeline. A posting can expire while its application and notes remain available.
+
+The initial release prioritizes the inbox, alerts and application timeline. Local AI drafts and deeper source discovery ship as their evaluation phases pass.
+
+## Integration decisions
+
+| Project | Feature to bring into the combined app | Integration |
+| --- | --- | --- |
+| JobOps | Multi-board discovery, a saved jobs inbox, application stages and email-assisted tracking | Build the shared inbox and pipeline in the new app. Trial a read-only import through the existing local JobOps API after testing authentication and response shapes on version 0.14.0. Map imported records to the same job and application IDs. The checkout has AGPL-3.0 plus the Commons Clause. Review the license before embedding or distributing any of its code. [JobOps license](https://github.com/DaKheera47/job-ops/blob/main/LICENSE) |
+| Career Ops | Fit reports, CV tailoring, recruiter drafts, interview prep and follow-ups | Start with its local Ollama evaluation workflow as a reference. Reuse narrowly scoped MIT-licensed components where their inputs and outputs fit. Preserve required notices. Keep the user's profile and the application timeline in the combined app. [Standalone scripts](https://github.com/career-ops-hq/career-ops/blob/main/docs/SCRIPTS.md) · [Career Ops license](https://github.com/career-ops-hq/career-ops/blob/main/LICENSE) |
+| India Tech Internships Tracker | Direct employer sourcing, India-specific internship filters and per-company health | Implement the workflow against employer feeds. The installed license reserves rights to the code and data, so the new project's baseline uses independent sources. Revisit a direct integration if the maintainer grants permission. [Internship Tracker license](https://github.com/Sarthzk/internship-tracker/blob/main/LICENSE) |
+| Scout Engine | Employer discovery, evidence attached to listing fields, duplicate suggestions and safe expiration | Reuse selected MIT-licensed Python components with attribution. Map them into our SQLite model and run eligible sources through the same local worker. [Pinned Scout Engine source](https://github.com/rahulsiiitm/scout-engine/tree/05ea8f8640f132e4f38dfb172a5ba56b556f6992) · [MIT license](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/LICENSE) |
+| Personal Job Monitor prototype | Existing ATS integrations, URL deduplication, five-minute polling and ntfy delivery | Reuse the monitor code where it fits. Migrate eligible bookmarks, settings or delivery history by provenance and verify the import with a dry run. Keep the prototype task disabled during development. |
+
+**Proposed stack.** Keep the working Python collectors and SQLite. Put a small loopback web app on top with one local database, one dashboard and one background worker. Build the first release with a lightweight Python web framework and server-rendered pages. Store live data, logs and exports under a local app-data directory. Keep each upstream checkout separate and pin the versions used for any adapter.
+
+**Data flow.** Employer feeds, authorized APIs, saved searches and pasted job links → normalize and record provenance → merge clear duplicates → apply basic eligibility rules → queue immediate alerts and optional model analysis → review the shortlist → prepare application materials → track status and outcomes.
+
+### Scout Engine evaluation
+
+**Decision.** Adopt selected modules. The best returns are in finding employer sites our current adapters miss and showing where claims came from. Scout Engine's checked-in 6 December scan reported 163 successful sources out of 167 attempted. That shows it has exercised a substantial registry. Its value for this app depends on how many fresh, relevant India or India-remote roles those sources add after deduplication. [Checked-in scan stats](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/data/scan-stats.json)
+
+| Take into the build | Verification before enabling it |
+| --- | --- |
+| ATS detection, JobPosting JSON-LD extraction and bounded public career-page discovery | Start with a small employer sample. Compare unique relevant results against the direct-feed baseline and record source health and runtime. |
+| SmartRecruiters and Personio adapters, with Workable after a fix | Verify real postings and local fixtures per connector. A mocked Workable fetch on a non-remote posting reproduced an undefined `lower` variable in the reviewed checkout. |
+| Field-level provenance for deadlines, eligibility, compensation and internship conversion | Verify each displayed claim against employer-provided data. Keep missing salary and conversion evidence as unknown. |
+| Exact duplicate matching, near-duplicate suggestions and closure after two complete successful misses | Verify distinct postings survive similarity matching, failed or partial scans cannot close jobs, and expired listings retain their application histories. |
+
+The friend's daily GitHub Issues workflow and profile-specific salary and graduation-year gates belong to his setup. Our local workflow keeps salary disclosure optional, records each user's own eligibility preferences and gives direct feeds their own polling schedule. The combined app's saved searches remain the route to major job-board coverage.
+
+Six targeted upstream tests passed in the local checkout, covering deduplication, JSON-LD and delegated closure evidence. This was a source review with fixture tests. The proposed integrations are scheduled in the phases below.
+
+## Plan re-check
+
+- **Build the daily workflow before widening coverage.** Phase 1 uses a pasted listing and one employer feed to prove intake, deduplication, shortlisting and application history. Phase 2 adds core sources. JobOps, mailbox integration and broader Scout crawling can follow the first quiet alert test if account setup or live-source verification takes longer.
+- **Keep one app in charge of state.** SQLite owns postings, source observations, alert delivery and application history. A source reports facts about a posting. User actions record application stages. Model analysis and mailbox signals produce suggestions. This also keeps the app usable when JobOps, Gmail or Ollama is unavailable.
+- **Separate discovery from alerting and model work.** Connectors return postings plus fetch status and whether the result is complete or partial. Persist observations and the notification queue before calling ntfy. Fast alerts use deterministic eligibility. Model calls run separately and can be benchmarked once intake and a minimal profile are available.
+- **Make optional work earn its place.** Compare JobOps and the extra Scout adapters against the same direct-feed baseline over the same period. Track unique relevant leads, incorrect matches and source reliability. Prefer deterministic evidence extraction where it gives the same result as the model.
+
+## Code marked for the build
+
+Upstream links point to the reviewed revisions. Prototype paths refer to the separate local checkout. The symbol and approximate line identify the block to start from. **Adapt** is code selected for reuse, with focused tests before wiring it in. **API** is an external interface to call if the integration proves useful. **Reference** is a behavior or design to implement independently. **Trial** is a candidate pending the stated check.
+
+### Personal Job Monitor — current working baseline
+
+| Phase | Marked block | Use |
+| --- | --- | --- |
+| 1–2 | `job-monitor/monitor.py` · `Job` (56), `board_jobs` (93), `job_key` (207), `classify` (225). `job-monitor/settings.json` · search defaults and board registry | **Adapt.** Keep direct Greenhouse, Lever and Ashby parsing and the starting role/location rules. Preserve ATS-specific posting IDs and meaningful query parameters. Add a source result contract and distinguish confirmed India eligibility from eligibility that needs review. |
+| 1–2 | `job-monitor/monitor.py` · `SCHEMA` (248), `record` (267), `run` (367) | **Adapt.** Keep transactional ingestion and per-source error reporting. Extract storage and scheduling boundaries. Replace the blanket clearing of active sightings at the start of `record` with explicit closure handling for verified complete results. |
+| 2 | `job-monitor/monitor.py` · `fresherflow_jobs` (133), `himalayas_jobs` (145), `mailbox_jobs` (168) | **Trial.** Validate feed terms, freshness and usefulness. The Gmail prototype reads message headers and queues a generic alert. A future job-level importer needs authorized access to message content and posting-link extraction. Keep the Internship Tracker feed out of the new code path unless permission is granted. |
+| 3 | `job-monitor/monitor.py` · `publish` (295), `deliver` (311), worker lock in `main` (401). `job-monitor/Setup.ps1` · scheduled task action | **Adapt** ntfy publishing, retry state and single-instance behavior. **Reference** the task settings while replacing the PowerShell console action with a windowless launcher. Verify phone delivery after subscription. |
+
+### JobOps — installed revision `7fac74f`
+
+| Phase | Marked block | Use |
+| --- | --- | --- |
+| 2 | [Jobs read routes](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/orchestrator/src/server/api/routes/jobs/read.ts#L40) · list (40), detail (173). [Query schema](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/orchestrator/src/server/api/routes/jobs/shared.ts#L223) · `listJobsQuerySchema`. [JobListItem](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/shared/src/types/jobs.ts#L256) | **API.** Trial authenticated `GET /api/jobs?view=list` and request individual details only as needed. Map source IDs, URLs, titles, timestamps and evidence into our schema. The route returns a whole list and revision, so measure response size and repeated imports. Account setup and live API behavior still need verification. |
+| 2 | [discover-jobs.ts](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/orchestrator/src/server/pipeline/steps/discover-jobs.ts#L159) · `discoverJobsStep`. [import-jobs.ts](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/orchestrator/src/server/pipeline/steps/import-jobs.ts#L7) · `importJobsStep`. [Working Nomads runner](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/extractors/workingnomads/src/run.ts#L598) · `runWorkingNomads` | **Reference.** Use these to understand how an extractor becomes a stored JobOps result and to evaluate Working Nomads as optional coverage. Call the installed instance's supported output interface for any import. |
+| 1, 5 | [Stage history](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/shared/src/stage-history.ts#L30) · `getEffectiveStageHistory`. [Stage routes](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/orchestrator/src/server/api/routes/jobs/stages.ts#L46). [Email review inbox](https://github.com/DaKheera47/job-ops/blob/7fac74fc709aa64ba7b590042757101e39c5ec60/orchestrator/src/server/api/routes/post-application-review.ts#L59) | **Reference.** Independent application event history and a review queue for email suggestions. Start with local manual stages. Any JobOps stage migration or email sync needs its own verification and scope. |
+
+### Career Ops — installed revision `9170fed`
+
+| Phase | Marked block | Use |
+| --- | --- | --- |
+| 4 | [ollama-eval.mjs](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/ollama-eval.mjs#L327) · connection settings (126), loopback check (212), Ollama chat request (327). [Fit evaluation](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/modes/oferta.md#L183) · CV match (183), gaps (272), level (282) | **Adapt** the local request and fit rubric. The CLI builds markdown from a larger profile and report workflow. Use a narrower prompt and a schema-validated JSON result. Write results to the combined app's own storage. |
+| 5 | [CV payload schema](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/lib/cv-payload-schema.mjs#L197) · `validatePayload`. [Fact verification](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/verify-cv-facts.mjs#L3154) · `verifyFacts`. [HTML builder](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/build-cv-html.mjs) | **Adapt** payload validation and evaluate the fact checks against supported and fabricated claims. **Trial** the renderer behind a local export interface with a fixed test profile, then verify the PDF output. |
+| 5 | [Application answers](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/modes/oferta.md#L780) · Block H. [Email draft](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/modes/email.md#L171) · fit points and draft structure. [Interview prep](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/modes/interview-prep.md#L170) · round breakdown. [Follow-up cadence](https://github.com/career-ops-hq/career-ops/blob/9170fed51af6894753a9f520074529d15e38a004/followup-cadence.mjs#L851) · `computeNextFollowupDate` | **Adapt** the draft formats and due-date calculation. Keep review, submission and local application events in the dashboard. |
+
+### India Tech Internships Tracker — installed revision `41edd52`
+
+| Phase | Marked block | Use |
+| --- | --- | --- |
+| 1–2 | [Filters](https://github.com/Sarthzk/internship-tracker/blob/41edd527a1e188cb220834a079f80b2c854912f3/tracker/filters.py#L254) · `is_india_location` (254), `is_internship` (258), `keep` (297). [Models](https://github.com/Sarthzk/internship-tracker/blob/41edd527a1e188cb220834a079f80b2c854912f3/tracker/models.py#L162) · `RawPosting` (162), `Listing` (187) | **Reference.** Compare how internship scope, normalized locations and descriptions feed classification. Implement the agreed India and remote eligibility behavior against independent employer data and our own fixtures. |
+| 2 | [Fetch and normalization flow](https://github.com/Sarthzk/internship-tracker/blob/41edd527a1e188cb220834a079f80b2c854912f3/tracker/main.py#L82) · `fetch_company` and `build_listings`. [Workday facets](https://github.com/Sarthzk/internship-tracker/blob/41edd527a1e188cb220834a079f80b2c854912f3/tracker/fetchers/workday.py#L64) · `find_india_facets` | **Reference.** Workday and Eightfold are candidates if Phase 2 shows important employers are missing. Confirm a supported employer data route and use independent implementations. |
+| 2–3 | [Listing diff](https://github.com/Sarthzk/internship-tracker/blob/41edd527a1e188cb220834a079f80b2c854912f3/tracker/diff.py#L34) · `merge`. [Health](https://github.com/Sarthzk/internship-tracker/blob/41edd527a1e188cb220834a079f80b2c854912f3/tracker/health.py#L22) · `is_suspicious_drop` (22), `record_fetch` (36). [Alerts](https://github.com/Sarthzk/internship-tracker/blob/41edd527a1e188cb220834a079f80b2c854912f3/tracker/notify.py#L125) · `plan_alerts` (125), `deliver` (161) | **Reference.** Use the design ideas of counting reliable observations, surfacing abnormal source drops and recording delivery success. The repository license does not grant code or data reuse, so these blocks stay reference-only. |
+
+### Scout Engine — reviewed revision `05ea8f8`
+
+| Phase | Marked block | Use |
+| --- | --- | --- |
+| 2 | [ATS fingerprinting](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/discovery/ats_fingerprint.py#L14) · `fingerprint_ats_url` and `fingerprint_ats_links`. [JSON-LD](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/crawl/jsonld.py#L85) · `opportunities_from_jsonld`. [Career page adapter](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/sources/career_page.py#L280) · `CareerPageAdapter.fetch` | **Adapt** ATS detection and JSON-LD parsing. **Trial** the bounded career-page adapter with its robots policy, safe fetching and source attribution intact. Start with explicit employers and record what the fallback adds. |
+| 2 | [SmartRecruiters](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/sources/smartrecruiters.py#L46) · `fetch`. [Personio](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/sources/personio.py#L18) · `parse_positions` and adapter. [Workable](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/sources/workable.py#L26) · `fetch` | **Trial.** Test all pages, provider limits, missing required data and live sample coverage. Fix Workable's undefined `lower` first. Treat capped results, including capped SmartRecruiters detail collection, as partial for closure purposes. |
+| 2 | [Deduplication](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/dedupe.py#L39) · `duplicate_similarity` and `find_duplicate`. [Closure and rediscovery](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/runner.py#L141) · `_closure_evidence_keys` (141), `_preserve_rediscovered_lifecycle` (158), `_mark_source_disappearances` (194) | **Adapt** scoring for duplicate suggestions and absence semantics. Keep the prototype's more specific URL keys. A local fixture confirmed Scout's canonicalizer collapses different `jobId` query values. Empty, failed, bounded or incomplete scans require separate handling, and a temporary closure must leave application history intact. |
+| 4–5 | [Eligibility](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/enrich/eligibility.py#L24) · experience and graduation extraction. [Conversion](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/enrich/conversion.py#L27) · `detect_conversion_signal`. [Email signals](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/src/scout_engine/email_signals.py#L35) · `propose_stage` | **Adapt** deterministic evidence extraction while retaining source text for verification. **Trial** stage suggestions against matched job IDs and sample replies. Keep Scout's personal salary and graduation policies out of the default profile. |
+
+**Regression fixtures to carry forward.** Scout's [JSON-LD](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/tests/test_jsonld.py#L5), [deduplication](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/tests/test_dedupe.py#L9) and [delegated closure](https://github.com/rahulsiiitm/scout-engine/blob/05ea8f8640f132e4f38dfb172a5ba56b556f6992/tests/test_delegated_closure_evidence.py#L31) tests passed on re-run. Pair these with fixtures for distinct query-based IDs, same title at different locations, partial pagination, repeated import, a temporary source failure and a failed push followed by retry.
+
+## Development and GitHub checkpoints
+
+- Add or update unit tests while implementing each feature. Use offline fixtures for posting payloads, eligibility, posting IDs, application transitions and retry behavior.
+- Run the feature tests and the relevant regression suite before committing. Add integration tests at component boundaries, including SQLite migrations and transaction recovery, feed parsing, localhost API endpoints and the alert outbox.
+- Run end-to-end and platform checks as each phase requires them. Verify actual Windows task behavior and phone receipt in Phase 3. Use model benchmarks and an offline fallback check in Phase 4. Record any check that needs a real account, device or live source.
+- Commit each completed feature only after its applicable checks pass. Record the commit or test evidence in the phase. Push the tested commits to GitHub when the phase exit checks pass. If a check fails, fix it and rerun the affected suite before progressing.
+- The initial GitHub checkpoint publishes the README and this tracker. Its checks cover document links, the roadmap and the staged file list. Application tests start with the first implementation feature.
+
+## Phases
+
+| Phase | Deliverable | Status |
+| --- | --- | --- |
+| 0 | Stop the prototype and record the build plan | Done |
+| 1 | A local app that can import, shortlist and track a posting | Next |
+| 2 | Reliable direct employer discovery and comparison of extra sources | Planned |
+| 3 | Silent Windows monitoring and phone alerts | Planned |
+| 4 | Local model for fit analysis and ranking | Planned |
+| 5 | Application preparation and follow-up workflow | Planned |
+| 6 | Measured pilot and daily-use release | Planned |
+| 7 | Optional off-PC monitoring | Later |
+
+### Phase 0 — Stop the prototype
+
+- [x] Disable the **Personal Job Monitor** scheduled task and stop any active task instance.
+- [x] Verify Task Scheduler reports **Disabled** and that no matching monitor process is running.
+- [x] Inspect source licenses, repo integration points and laptop hardware.
+- [x] Record phase order, dependencies and acceptance checks in this tracker.
+
+### Phase 1 — Core app and one complete workflow
+
+- [ ] Establish the project, local app-data directory, schema versions, explicit start/stop controls and a localhost dashboard.
+- [ ] Define records for postings, source references, saved searches, preferences, applications, stage events, fit evaluations, alerts and source runs. Keep employer-posted time, first-seen time, last verified time and deadline distinct.
+- [ ] Carry over current search defaults. Expose editable role categories, India and remote preferences, internship/full-time filters and a two-year experience target. Keep ambiguous experience or eligibility visible for review.
+- [ ] Save a minimal editable profile with the user's role targets and work-location preferences. Verified CV claims and document generation can follow once basic intake works.
+- [ ] Implement manual URL or description intake, shortlist, archive and status changes. Import one permitted source and produce an inspectable, bookmarked list. Link each record to its original posting.
+- [ ] Implement repeatable import and backup/restore so existing records and application notes survive schema updates and repeated imports.
+
+**Exit check.** Import a posting, shortlist it, record an application and move it to interview. Restart the app and verify each event survives. Import the same posting twice and verify the application history is preserved.
+
+### Phase 2 — Broaden discovery and verify freshness
+
+- [ ] Port the direct Greenhouse, Lever and Ashby connectors. Start with confirmed Indian startup, product and AI employers. Add targeted boards and other permitted feeds based on actual unique matches and successful live checks.
+- [ ] Trial Scout Engine's ATS detection, JSON-LD and new connectors with a small set of employers. Compare fresh unique matches against the existing connectors. Apply the Workable fix and fixture check before enabling that adapter. Use the public career-page fallback where it adds relevant listings.
+- [ ] Validate Himalayas and community feeds against their published terms and live data. Keep a source register with coverage, access method, expected refresh, last successful scan and failure reason.
+- [ ] Support LinkedIn, Indeed, Naukri and Wellfound account alerts through an authorized interface where available or via opt-in ingestion of job-alert emails. Prefer a dedicated label and the smallest practical mailbox scope. Keep pasted links and native saved searches available for authenticated sites.
+- [ ] Trial the JobOps read-only import against the installed version. Use authorized endpoints, capture fixture responses, and measure how many worthwhile leads it adds beyond direct feeds. Keep discovery functional when JobOps is offline.
+- [ ] Add a discovery queue for promising niche sources such as YC Work at a Startup, Internshala, Unstop, Cutshort and Instahyre. Record each one's permitted access route, geographic relevance and sample quality before enabling it.
+- [ ] Merge exact employer and external IDs plus canonical URLs. Keep uncertain duplicates visible as suggestions. Retain original links, stale/closed status, source failures and explicit remote country restrictions.
+- [ ] Adapt Scout Engine's closure semantics so two complete successful misses can expire a posting. Keep application state independent and reopen a live posting if it reappears.
+
+**Exit check.** Postings from two direct source types reach the same inbox. A cross-post links to one vacancy when its identity is clear. A failed or partial check leaves saved jobs and application history intact and surfaces a source-health error. Major-board credentials and the JobOps trial can proceed as opt-in follow-on work without holding up the first quiet alert test.
+
+### Phase 3 — Quiet background runs and phone alerts
+
+- [ ] Ship a windowless Windows launcher, such as a packaged GUI-subsystem worker. Verify the scheduled process tree starts directly without routing recurring runs through a console shell. Keep one worker instance and controls for pausing or running a manual scan.
+- [ ] Use per-source polling intervals and backoff. Start with five minutes for suitable direct feeds. Measure lag from first seen to push separately from each source's publishing delay.
+- [ ] Deliver high-confidence new matches through ntfy with the posting link. Add a quiet initial baseline, an optional digest for uncertain matches, per-post deduplication and retry state. Keep CV content and mailbox metadata out of pushes.
+- [ ] Record last run, source errors and queued notifications in the dashboard. Verify startup does not wake the display or open a console and that lock, sleep/resume and network loss behave as expected.
+
+**Exit check.** Observe three consecutive scheduled runs without a new console window. Confirm one push on the user's phone, open the job from that push and simulate a delivery failure plus recovery. Recheck that the prototype task stays disabled.
+
+### Phase 4 — Benchmark and add a local model
+
+The laptop has an RTX 4050 with **6,141 MiB VRAM**, **15.7 GiB RAM** and an i5-13500HX. Start by comparing **Llama 3.2 3B** and **Qwen3 4B** through Ollama on Windows. Their listed packages are about 2.0 GB and 2.5 GB. Runtime memory also depends on context length and GPU offload. Use a modest context initially and measure it on this machine before choosing or downloading a larger model. [Ollama for Windows](https://docs.ollama.com/windows) · [Llama 3.2](https://ollama.com/library/llama3.2) · [Qwen3](https://ollama.com/library/qwen3)
+
+- [ ] Check Ollama installation and GPU use. Run both candidates through the same local endpoint and JSON schema. Benchmark latency, peak memory, schema validity and accuracy with a hand-labelled sample of 30–50 real postings. Include vague experience, senior-looking titles that accept graduates, misleading remote labels and nontechnical internships.
+- [ ] Extract eligibility, required experience, skills, location limits and deadlines with evidence snippets. Reuse Scout-style field provenance from the source record and keep structured employer facts visible alongside model findings. Allow `unknown` when a posting is ambiguous. Validate the JSON and check snippets against the original text. [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+- [ ] Compare the shortlist to rule-only matching. Measure missed eligible jobs, irrelevant alerts, valid output rate and latency. Start with suggested targets of at least 90% recall on eligible sample jobs and at least 95% schema-valid responses. Review disagreements before trusting the ranking.
+- [ ] Store rating reasons and profile evidence. Allow corrections, overrides and re-evaluation. Key the analysis cache by posting content, profile revision and model version. Limit parallel model calls and treat job text as untrusted input.
+- [ ] Keep discovery and time-sensitive alerts operational during model timeouts or downtime. Run enrichment in the background with a clear pending status. Never treat a model guess as a confirmed eligibility requirement.
+
+**Exit check.** Pick the smallest model that meets the agreed quality target. Show why it ranked several real roles, flag missing evidence, and verify the job inbox and fast alerts work with Ollama stopped.
+
+### Phase 5 — Prepare applications and track outcomes
+
+- [ ] Create a local profile of verified CV facts, projects, skills and examples. Attach generated claims to profile facts and show changes side by side before export.
+- [ ] Add a fit brief, tailored CV export, application answers, recruiter message drafts and interview questions tied to the actual posting. Generate only after the user requests a draft. The user reviews materials, submits applications and sends messages.
+- [ ] Track **Saved → Preparing → Applied → Assessment → Interview → Offer / Rejected / Withdrawn**. Add a deadline view, follow-up dates, notes and outcome history. Keep each draft and export tied to the posting and CV revision.
+- [ ] Optionally match application emails to open records and suggest stage changes. Review uncertain matches before changing the timeline. Keep this mailbox workflow separate from saved-search intake.
+
+**Exit check.** Shortlist a real job, generate and review its CV and answers, export them, record an application manually and add a follow-up. Verify the draft introduces no unsupported experience and preserves the original CV.
+
+### Phase 6 — Pilot and release
+
+- [ ] Run a seven-day pilot. Track unique relevant leads per source, duplicate pushes, first-seen-to-alert time, missed eligible postings in a reviewed sample and time spent finding and preparing an application.
+- [ ] Compare the pilot against the prototype's direct-feed coverage and the existing manual workflow. Keep sources and AI steps that save measurable effort or improve coverage.
+- [ ] Verify the installation and update path, quiet operation on Windows, recovery after a reboot, backup/restore and pause/uninstall controls. Document setup for the model, phone and any account-based sources.
+- [ ] Ship once the core workflow works from an empty profile to application tracking and the pilot meets the agreed alert and effort targets.
+
+**Exit check.** Daily use takes one dashboard and one phone channel. Setup can be repeated on the same machine without duplicate tasks, loss of history or visible console windows.
+
+### Phase 7 — Optional monitoring when the laptop is off
+
+- [ ] If needed after the pilot, deploy discovery and push delivery to an always-on host using only public or authorized posting data. Keep the private profile, resume files and local model on the laptop unless the user requests a different setup.
+- [ ] Test a full laptop-off interval, source outages and handoff back to the local inbox. Assign each source to one active polling worker to avoid duplicate alerts.
+
+**Exit check.** A seeded posting triggers an alert while the laptop is off and appears once in the dashboard when the laptop comes back online.
+
+## Decisions to record as we build
+
+| When | Decision | Evidence to capture |
+| --- | --- | --- |
+| Phase 1 | Dashboard stack and migration scope | One complete workflow and a successful backup restore |
+| Phase 2 | Which optional feeds and JobOps imports earn a place | Unique relevant results, source access and freshness |
+| Phase 3 | Push preferences and quiet hours | Phone receipt, observed worker behavior and alert volume |
+| Phase 4 | Model and quality target | Labelled comparison, GPU usage and runtime measurements |
+| Phase 6 | Daily-use rollout | Pilot results and the user's review |
+| Phase 7 | Whether off-PC monitoring is worth running | Required uptime, hosting costs and which data leaves the PC |
