@@ -1,0 +1,24 @@
+{
+  "jobs": [
+    {
+      "id": 12345,
+      "title": "Software Engineer Intern",
+      "location": { "name": "Bengaluru, India" },
+      "absolute_url": "https://job-boards.greenhouse.io/example/jobs/12345?gh_src=careers",
+      "updated_at": "2026-12-01T11:30:00+05:30",
+      "first_published": "2026-11-28T10:00:00+05:30",
+      "content": "&lt;p&gt;Help build &amp;amp; test Python services.&lt;/p&gt;",
+      "departments": [{ "name": "Engineering" }],
+      "offices": [{ "name": "Bengaluru" }]
+    },
+    {
+      "id": 12346,
+      "title": "SDE I",
+      "location": { "name": "Remote – India" },
+      "absolute_url": "https://job-boards.greenhouse.io/example/jobs/12346",
+      "updated_at": "2026-12-02T09:00:00+05:30",
+      "content": "<p>Build applications in Java. 0–2 years of experience.</p>"
+    }
+  ],
+  "meta": { "total": 2 }
+}
