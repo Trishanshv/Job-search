@@ -69,6 +69,21 @@ button.secondary { color: var(--ink); background: #eef3f6; border-color: #cad6df
 .back { display: inline-block; margin-top: 24px; font-size: .9rem; }
 .detail-heading { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px; margin-top: 10px; }
 .detail-heading p { margin-top: 5px; }
+label + select { margin-bottom: 10px; }
+.filters { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 6px 10px; align-items: center; margin-top: 10px; }
+.filters select { margin: 0; }
+.badges { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 4px; max-width: 48%; }
+.badges .stage { white-space: normal; }
+.fit-match { background: #d9f2e7; color: #0a5848; }
+.fit-review { background: #fff1cc; color: #654605; }
+.fit-exclude { background: #edf0f4; color: var(--muted); }
+.match-summary { margin: 0 0 16px; }
+.saved-list { list-style: none; padding: 0; margin: 0 0 16px; }
+.saved-row, .source-heading { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+.saved-row + .saved-row { margin-top: 7px; }
+.saved-row a { min-width: 0; overflow-wrap: anywhere; }
+.saved-row form button, .source-heading form button { margin-top: 0; }
+.source-heading h2 { margin: 0; }
 dl { display: grid; gap: 10px 24px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin: 0 0 16px; }
 dt { font-size: .8rem; color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }

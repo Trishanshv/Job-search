@@ -34,20 +34,23 @@ class Source:
 
     def validated(self):
         token, company = self.token.strip(), self.company.strip()
-        if self.provider not in PROVIDERS:
-            raise ValueError("Choose a supported job-board provider.")
+        provider = self.provider
         if "://" in token:
             url = urlsplit(token)
-            if (url.scheme != "https" or url.netloc.lower() not in BOARD_LINK_HOSTS[self.provider]
+            if provider == "auto":
+                provider = next((name for name, hosts in BOARD_LINK_HOSTS.items() if url.netloc.lower() in hosts), "")
+            if (url.scheme != "https" or url.netloc.lower() not in BOARD_LINK_HOSTS.get(provider, set())
                     or not url.path.strip("/")):
                 raise ValueError("Use an official job board link for the selected provider.")
             token = url.path.strip("/").split("/")[0]
             if url.hostname == "jobs.eu.lever.co":
                 token = "eu:" + token
-        pattern = r"(?:eu:)?[\w-]{1,100}" if self.provider == "lever" else r"[\w-]{1,100}"
+        if provider not in PROVIDERS:
+            raise ValueError("Choose a supported provider, or paste an official board link to detect it.")
+        pattern = r"(?:eu:)?[\w-]{1,100}" if provider == "lever" else r"[\w-]{1,100}"
         if not re.fullmatch(pattern, token, flags=re.ASCII) or not company or len(company) > 160:
             raise ValueError("Enter an employer name and a valid board name or board link.")
-        return Source(self.provider, token, company)
+        return Source(provider, token, company)
 
 
 @dataclass(frozen=True, slots=True)
@@ -155,7 +158,10 @@ def fetch_source(source: Source) -> Scan:
         url = f"https://{BOARD_HOST}/v1/boards/{source.token}/jobs?content=true"
         payload = fetch_payload(url, BOARD_HOST)
         jobs = normalize_board(source.token, source.company, payload)
-        total = (payload.get("meta") or {}).get("total")
+        metadata = payload.get("meta")
+        if metadata is not None and not isinstance(metadata, dict):
+            return Scan(jobs, False, "The board's reported total could not be read.")
+        total = (metadata or {}).get("total")
         complete = bool(jobs) and (total is None or total == len(jobs)) and len({job.external_id for job in jobs}) == len(jobs)
         return Scan(jobs, complete, "" if complete else "The board returned an empty or incomplete list.")
     if source.provider == "ashby":

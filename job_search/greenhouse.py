@@ -2,7 +2,7 @@ import html
 from html.parser import HTMLParser
 import json
 import re
-from urllib.error import URLError
+from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 
 from .models import Posting
@@ -94,6 +94,8 @@ def fetch_payload(url: str, host: str):
         if len(body) > MAX_RESPONSE:
             raise SourceError("The response exceeded the import size limit.")
         return json.loads(body)
+    except HTTPError as error:
+        raise SourceError(f"The source returned HTTP {error.code}. Check the board name or try again.") from error
     except (URLError, TimeoutError, UnicodeError, json.JSONDecodeError, OSError) as error:
         raise SourceError("Could not load this source. Check the board name or try again.") from error
 

@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 7 December 2026 (IST) · Status **Phase 1 complete** · Next phase **2 — Discovery**
+Last reviewed 7 December 2026 (IST) · Status **Phase 2 core complete** · Next phase **3 — Quiet monitoring**
 
 ## Goal
 
@@ -113,8 +113,8 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | --- | --- | --- |
 | 0 | Stop the prototype and record the build plan | Done |
 | 1 | A local app that can import, shortlist and track a posting | Done |
-| 2 | Reliable direct employer discovery and comparison of extra sources | Next |
-| 3 | Silent Windows monitoring and phone alerts | Planned |
+| 2 | Reliable direct employer discovery and comparison of extra sources | Core done |
+| 3 | Silent Windows monitoring and phone alerts | Next |
 | 4 | Local model for fit analysis and ranking | Planned |
 | 5 | Application preparation and follow-up workflow | Planned |
 | 6 | Measured pilot and daily-use release | Planned |
@@ -137,21 +137,24 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 
 **Verification.** All 31 automated tests passed with the Edge smoke test enabled. The browser run recorded Saved, Applied and Interview, saved a live SQLite backup, restored it into a new database and reopened the interview history. Unit and integration tests cover repeated and concurrent imports, distinct job IDs, an employer URL change, archive and atomic import failure. A live Greenhouse check normalized 44 Sigmoid postings. The review also reproduced and fixed a Chromium form-submission error.
 
-Saved-search and source-run records belong to Phase 2. The durable notification queue belongs to Phase 3. Fit evaluations and CV facts belong to Phases 4 and 5. The prototype scheduled task is disabled.
+Phase 2 adds saved searches and source-run records. The durable notification queue belongs to Phase 3. Fit evaluations and CV facts belong to Phases 4 and 5. The prototype scheduled task is disabled.
 
 ### Phase 2 — Broaden discovery and verify freshness
 
-- [ ] Port the direct Greenhouse, Lever and Ashby connectors. Start with confirmed Indian startup, product and AI employers. Add targeted boards and other permitted feeds based on actual unique matches and successful live checks.
-- [ ] Add persisted saved searches, job-type filters, and a source-run record with complete or partial status. Apply deterministic profile matching and surface ambiguous experience or eligibility for review.
-- [ ] Trial Scout Engine's ATS detection, JSON-LD and new connectors with a small set of employers. Compare fresh unique matches against the existing connectors. Apply the Workable fix and fixture check before enabling that adapter. Use the public career-page fallback where it adds relevant listings.
-- [ ] Validate Himalayas and community feeds against their published terms and live data. Keep a source register with coverage, access method, expected refresh, last successful scan and failure reason.
-- [ ] Support LinkedIn, Indeed, Naukri and Wellfound account alerts through an authorized interface where available or via opt-in ingestion of job-alert emails. Prefer a dedicated label and the smallest practical mailbox scope. Keep pasted links and native saved searches available for authenticated sites.
-- [ ] Trial the JobOps read-only import against the installed version. Use authorized endpoints, capture fixture responses, and measure how many worthwhile leads it adds beyond direct feeds. Keep discovery functional when JobOps is offline.
-- [ ] Add a discovery queue for promising niche sources such as YC Work at a Startup, Internshala, Unstop, Cutshort and Instahyre. Record each one's permitted access route, geographic relevance and sample quality before enabling it.
-- [ ] Merge exact employer and external IDs plus canonical URLs. Keep uncertain duplicates visible as suggestions. Retain original links, stale/closed status, source failures and explicit remote country restrictions.
-- [ ] Adapt Scout Engine's closure semantics so two complete successful misses can expire a posting. Keep application state independent and reopen a live posting if it reappears.
+- [x] Port Greenhouse, Lever and Ashby public connectors and seed a starter registry that accepts additional boards. Live Greenhouse and Lever scans passed. Ashby fixtures passed, and Ashby's live API returned HTTP 403 from this host.
+- [x] Save searches, job-type filters and source-run status. Apply rule-based profile matching with a **Review** label for uncertain eligibility, conflicting remote restrictions and ambiguous experience.
+- [x] Use Scout-style detection for pasted links to supported ATS hosts. Preserve positive sightings and distinguish missing postings from failures or incomplete scans.
+- [x] Merge exact provider IDs and canonical URLs, keep uncertain duplicates visible as suggestions, and retain original source links.
+- [x] Require two complete misses per known source before inferring closure. Reopen a reappearing posting without changing its application stage or history.
+- [x] Add links to native searches on LinkedIn, Indeed, Naukri and Wellfound and direct searches on niche boards. Manual intake is available for leads from these sites.
 
-**Exit check.** Postings from two direct source types reach the same inbox. A cross-post links to one vacancy when its identity is clear. A failed or partial check leaves saved jobs and application history intact and surfaces a source-health error. Major-board credentials and the JobOps trial can proceed as opt-in follow-on work without holding up the first quiet alert test.
+**Optional coverage follow-on**
+
+- [ ] Trial Scout Engine's JSON-LD, SmartRecruiters and Personio support against representative employers. Fix and test Workable before enabling it. Compare unique relevant matches before widening career-page crawling.
+- [ ] Verify community feed reuse terms before import. Himalayas documents app use with attribution, unmodified apply links and expired-job removal. FresherFlow has no GitHub-detected license. [Himalayas API terms and usage](https://himalayas.app/api) · [FresherFlow](https://github.com/FresherFlow/India-Jobs-Internships)
+- [ ] Trial the optional JobOps import after the local service is running. The Phase 2 read probe found the local API unavailable. Evaluate account-alert intake once the user enables saved searches or authorizes a dedicated mailbox connection.
+
+**Verification.** All 58 automated tests passed with Edge enabled. A live scan stored 44 Sigmoid Greenhouse postings and 42 Hevo Data Lever postings in one temporary workspace. Offline tests cover Phase 1 migration, cross-post merging, partial and failed scans, scan completeness and source-health reporting. An independent Edge workflow exercised source setup, saved filters, closure, reopening and application history. Ashby live access and account-specific imports remain unverified.
 
 ### Phase 3 — Quiet background runs and phone alerts
 

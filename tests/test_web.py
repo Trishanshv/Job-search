@@ -6,7 +6,8 @@ from urllib.parse import urlencode
 import pytest
 
 from job_search.db import Store
-from job_search.greenhouse import normalize_board
+from job_search.discovery import Scan, Source, normalize_ashby, normalize_lever
+from job_search.greenhouse import SourceError, normalize_board
 from job_search.web import create_server
 
 
@@ -234,3 +235,82 @@ def test_dashboard_saves_profile_preferences(dashboard):
     assert "Hyderabad, Remote India" in body
     store, _, _ = dashboard
     assert store.get_preferences()["max_years"] == 3
+
+
+def test_dashboard_imports_two_source_types_and_reuses_saved_search(
+    dashboard, lever_payload, ashby_payload, monkeypatch,
+):
+    scans = {
+        "lever": normalize_lever("example", "Example Labs", lever_payload),
+        "ashby": normalize_ashby("example", "Example Labs", ashby_payload),
+    }
+    monkeypatch.setattr("job_search.web.fetch_source", lambda source: scans[source.provider])
+    token = form_token(dashboard)
+
+    for provider in scans:
+        status, _, _ = request(
+            dashboard, "/sources",
+            {"csrf_token": token, "provider": provider, "token": "example", "company": "Example Labs"},
+        )
+        assert status == 303
+    store, _, _ = dashboard
+    sources = [source for source in store.list_sources() if source["token"] == "example"]
+    assert {source["provider"] for source in sources} == set(scans)
+    for source in sources:
+        status, _, _ = request(
+            dashboard, f"/sources/{source['id']}/scan", {"csrf_token": token},
+        )
+        assert status == 303
+        assert store.source_runs(source["id"])[0]["status"] == "complete"
+    assert {job["title"] for job in store.list_jobs()} == {
+        "Backend Software Intern", "Entry-Level Data Engineer",
+    }
+    status, _, body = request(dashboard, "/sources")
+    assert status == 200
+    assert "Example Labs" in body
+
+    status, _, _ = request(
+        dashboard, "/searches",
+        {"csrf_token": token, "name": "Backend internships", "keywords": "backend",
+         "job_type": "internship", "fit": "match"},
+    )
+    assert status == 303
+    search, = store.list_searches()
+    status, _, body = request(dashboard, f"/?saved={search['id']}")
+    assert status == 200
+    assert "Backend Software Intern" in body
+    assert "Entry-Level Data Engineer" not in body
+
+    status, _, _ = request(
+        dashboard, f"/searches/{search['id']}/delete", {"csrf_token": token},
+    )
+    assert status == 303
+    assert store.list_searches() == []
+
+
+def test_registered_provider_failure_is_visible_without_losing_saved_jobs(
+    dashboard, lever_payload, monkeypatch,
+):
+    store, _, _ = dashboard
+    source_id = store.save_source(Source("lever", "example", "Example Labs"))
+    original, = normalize_lever("example", "Example Labs", lever_payload).postings
+    store.record_scan(source_id, Scan([original]))
+    job, = store.list_jobs()
+    store.set_stage(job["id"], "interview", "Interview booked")
+
+    def failed_scan(_source):
+        raise SourceError("Provider temporarily unavailable")
+
+    monkeypatch.setattr("job_search.web.fetch_source", failed_scan)
+    token = form_token(dashboard)
+    status, _, _ = request(
+        dashboard, f"/sources/{source_id}/scan", {"csrf_token": token},
+    )
+
+    assert status in (303, 502)
+    assert store.source_runs(source_id)[0]["status"] == "failed"
+    assert store.get_job(job["id"])["listing_state"] == "open"
+    assert store.get_job(job["id"])["stage"] == "interview"
+    status, _, body = request(dashboard, "/sources")
+    assert status == 200
+    assert "Provider temporarily unavailable" in body

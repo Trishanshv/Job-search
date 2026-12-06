@@ -2,7 +2,7 @@
 
 A local Windows workspace for finding software, AI/ML and data internships and entry-level jobs in India, including remote roles open to applicants in India.
 
-**Project status** · Phase 1 is available. The local inbox accepts a posting link, pasted description or Greenhouse board. It supports shortlisting, application history, archive, search preferences and SQLite backups.
+**Project status** · Phase 2 adds Greenhouse, Lever and Ashby employer boards, saved searches, and source health to the local job inbox and application tracker.
 
 ## Run the local workspace
 
@@ -12,11 +12,13 @@ From the repository folder on Windows with Python 3.11 or newer:
 python -m job_search serve --open
 ```
 
-The workspace opens at [http://127.0.0.1:8765](http://127.0.0.1:8765). Press **Ctrl+C** in the launch terminal to stop it. The app stores its database in `%LOCALAPPDATA%\JobSearch\workspace.sqlite3` and starts on demand. It has no recurring scan in Phase 1.
+The workspace opens at [http://127.0.0.1:8765](http://127.0.0.1:8765). Press **Ctrl+C** in the launch terminal to stop it. The app stores its database in `%LOCALAPPDATA%\JobSearch\workspace.sqlite3` and starts on demand. Existing Phase 1 databases migrate on startup. Scheduled scanning and phone alerts are Phase 3 work.
 
-1. Add a job using its link or description, or import a public Greenhouse board by entering the employer and board name. For example, `sigmoid` is the board name in `job-boards.greenhouse.io/sigmoid`.
-2. Open a job and set its stage to **Saved**, **Applied** or **Interview**. Each change and note is saved in the application history.
-3. Use **Shortlist**, **Applications** and **Archive** to find jobs by workflow. **Search preferences** records the targets that a later matching phase will use.
+1. Open **Sources** and scan a starter employer board or choose **Scan all boards**. To add your own, paste its official board link and choose **Detect from board link**, or select a provider and enter the board name. Paste individual jobs from other sites in **Add a job**.
+2. Use **Preferences** to set target roles, locations and experience. Apply inbox filters for job type, keywords and match status, then use **Save applied filters** to reuse the search. **Review** identifies uncertainty such as a remote role with no supported country stated.
+3. Open a job and set its stage to **Saved**, **Applied** or **Interview**. Each change and note is saved. The **Applications** and **Archive** views retain tracked jobs even if the source later stops listing them.
+
+The source screen distinguishes complete, partial and failed scans. Two complete misses on every known direct source mark a posting **Likely closed**. A later sighting restores its availability and leaves application history intact.
 
 To back up the current workspace and open a restored copy:
 

@@ -1,3 +1,4 @@
+from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -6,16 +7,21 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
+from threading import Lock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import views
 from .db import Store
+from .discovery import Scan, Source, fetch_source
 from .greenhouse import SourceError, fetch_board
-from .models import Posting
+from .matching import duplicate_suggestions
+from .models import FIT_LABELS, JOB_TYPES, Posting
 
 
 MAX_FORM_SIZE = 1_250_000
 JOB_PATH = re.compile(r"/jobs/([1-9][0-9]{0,17})(?:/(stage|archive))?")
+SOURCE_SCAN_PATH = re.compile(r"/sources/([1-9][0-9]{0,17})/scan")
+SEARCH_DELETE_PATH = re.compile(r"/searches/([1-9][0-9]{0,17})/delete")
 CSS = Path(__file__).with_name("assets") / "style.css"
 
 
@@ -23,6 +29,7 @@ class DashboardServer(ThreadingHTTPServer):
     def __init__(self, store: Store, port: int):
         super().__init__(("127.0.0.1", port), DashboardHandler)
         self.store = store
+        self.scan_lock = Lock()
         self.token = secrets.token_hex(32)
         self.hosts = {f"127.0.0.1:{self.server_port}", f"localhost:{self.server_port}"}
         if self.server_port == 80:
@@ -80,22 +87,37 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if view not in views.VIEWS:
                     view = "inbox"
                 search = query.get("q", [""])[0][:200]
+                kind = query.get("type", ["all"])[0]
+                fit = query.get("fit", ["all"])[0]
+                searches = store.list_searches()
+                saved_id = query.get("saved", [""])[0]
+                saved = next((item for item in searches if str(item["id"]) == saved_id), None)
+                if saved:
+                    search, kind, fit = saved["keywords"], saved["job_type"], saved["fit"]
+                kind = kind if kind in JOB_TYPES else "all"
+                fit = fit if fit in FIT_LABELS else "all"
                 imported = query.get("imported", [""])[0]
                 notice = f"Board imported. {imported} postings processed." if imported.isascii() and imported.isdecimal() else ""
-                self._send(200, views.workspace(store.list_jobs(include_archived=True), token, view, search, notice))
+                self._send(200, views.workspace(store.list_jobs(include_archived=True), token, store.get_preferences(),
+                                                searches, view, search, notice, kind, fit))
             elif address.path == "/assets/style.css":
                 self._send(200, CSS.read_bytes(), media="text/css; charset=utf-8")
             elif address.path == "/health":
                 self._send(200, '{"status":"ok"}', media="application/json")
             elif address.path == "/settings":
                 self._send(200, views.settings(store.get_preferences(), token, "saved" in query))
+            elif address.path == "/sources":
+                checked = query.get("checked", [""])[0]
+                notice = f"Checked {checked} board(s). See the status for each source." if checked.isascii() and checked.isdecimal() else ""
+                self._send(200, views.source_registry(store.list_sources(), token, notice))
             elif match := JOB_PATH.fullmatch(address.path):
                 job_id = int(match[1])
                 job = store.get_job(job_id) if not match[2] else None
                 if job is None:
                     self._error(404, "Job not found.")
                     return
-                self._send(200, views.job_detail(job, store.stage_history(job_id), token))
+                self._send(200, views.job_detail(job, store.stage_history(job_id), token, store.get_preferences(),
+                                               store.job_sources(job_id), duplicate_suggestions(job, store.employer_jobs(job))))
             else:
                 self._error(404, "Page not found.")
         except ValueError:
@@ -152,9 +174,37 @@ class DashboardHandler(BaseHTTPRequestHandler):
                                 ("title", "company", "url", "location", "description")})
             return f"/jobs/{store.save_posting(posting)}"
         if path == "/sources/greenhouse":
-            postings = fetch_board(fields.get("token", ""), fields.get("company", ""))
-            ids = store.save_postings(postings)
-            return "/?" + urlencode({"imported": len(ids)})
+            source = Source("greenhouse", fields.get("token", ""), fields.get("company", "")).validated()
+            if not self.server.scan_lock.acquire(blocking=False):
+                raise ValueError("A board scan is already running.")
+            try:
+                source_id = store.save_source(source)
+                postings = fetch_board(source.token, source.company)
+                store.record_scan(source_id, Scan(postings, False, "Legacy import. Scan again from Sources to check completeness."))
+            finally:
+                self.server.scan_lock.release()
+            return "/?" + urlencode({"imported": len(postings)})
+        if path == "/sources":
+            store.save_source(Source(fields.get("provider", ""), fields.get("token", ""), fields.get("company", "")))
+            return "/sources"
+        source_match = SOURCE_SCAN_PATH.fullmatch(path)
+        if path == "/sources/scan" or source_match:
+            ids = [int(source_match[1])] if source_match else [item["id"] for item in store.list_sources()]
+            if not self.server.scan_lock.acquire(blocking=False):
+                raise ValueError("A board scan is already running.")
+            try:
+                with ThreadPoolExecutor(max_workers=3) as workers:
+                    list(workers.map(self._scan_source, ids))
+            finally:
+                self.server.scan_lock.release()
+            return f"/sources?checked={len(ids)}"
+        if path == "/searches":
+            search_id = store.save_search(fields.get("name", ""), fields.get("keywords", ""),
+                                          fields.get("job_type", "all"), fields.get("fit", "all"))
+            return f"/?saved={search_id}"
+        if delete := SEARCH_DELETE_PATH.fullmatch(path):
+            store.delete_search(int(delete[1]))
+            return "/"
         if path == "/settings":
             try:
                 max_years = int(fields.get("max_years", ""))
@@ -174,6 +224,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 store.set_archived(job_id, archived == "1")
             return f"/jobs/{job_id}"
         raise LookupError("Page not found.")
+
+    def _scan_source(self, source_id):
+        store = self.server.store
+        source = store.get_source(source_id)
+        try:
+            store.record_scan(source_id, fetch_source(source))
+        except (SourceError, ValueError) as error:
+            store.record_failure(source_id, str(error))
 
 
 def create_server(store, port=0):

@@ -1,5 +1,7 @@
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 from job_search.discovery import Source, fetch_source, normalize_ashby, normalize_lever
 
 
@@ -20,6 +22,13 @@ def test_lever_normalizes_job_identity_location_and_job_type(lever_payload):
     assert "Python services" in posting.description
     assert "years of experience" in posting.description
     assert "<li>" not in posting.description
+
+
+def test_auto_detection_uses_only_official_board_hosts():
+    assert Source("auto", "https://jobs.eu.lever.co/example/a-posting", "Example").validated() == Source(
+        "lever", "eu:example", "Example")
+    with pytest.raises(ValueError):
+        Source("auto", "https://jobs.lever.co.example.org/example", "Example").validated()
 
 
 def test_ashby_ignores_unlisted_roles_and_preserves_publish_date(ashby_payload):
@@ -84,5 +93,13 @@ def test_greenhouse_provider_count_mismatch_is_partial(board_payload, monkeypatc
 
     scan = fetch_source(Source("greenhouse", "example", "Example Labs"))
 
+    assert not scan.complete
+    assert len(scan.postings) == 2
+
+
+def test_malformed_greenhouse_metadata_keeps_positive_sightings(board_payload, monkeypatch):
+    board_payload["meta"] = "unreadable"
+    monkeypatch.setattr("job_search.discovery.fetch_payload", lambda _url, _host: board_payload)
+    scan = fetch_source(Source("greenhouse", "example", "Example Labs"))
     assert not scan.complete
     assert len(scan.postings) == 2

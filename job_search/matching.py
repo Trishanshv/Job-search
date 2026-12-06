@@ -91,6 +91,8 @@ def assess(job, preferences):
     place = _location_status(location, preferences["locations"])
     if place == "exclude":
         return Assessment("exclude", "The stated location is outside your preferences.")
+    if place == "match" and REMOTE.search(location) and ONLY_FOREIGN.search(description):
+        return Assessment("review", "The remote location and a country restriction in the description conflict.")
     if SENIOR.search(title) and not JUNIOR.search(title):
         return Assessment("exclude", "The title indicates a senior role.")
     if SENIOR.search(title) and JUNIOR.search(title):

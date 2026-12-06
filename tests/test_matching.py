@@ -78,6 +78,11 @@ def test_foreign_remote_restriction_does_not_remove_separate_onsite_india_option
     assert assess(job, PREFERENCES).status == "match"
 
 
+def test_worldwide_location_with_conflicting_description_needs_review():
+    job = posting("Remote worldwide", description="This role is open to candidates in the United States only.")
+    assert assess(job, PREFERENCES).status == "review"
+
+
 def test_saved_search_filters_keywords_role_type_and_fit_together():
     fits = posting("Pune, India", title="Backend Software Engineer Intern")
     uncertain = posting("Remote", title="Backend Software Engineer Intern")

@@ -2,15 +2,23 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from urllib.parse import urlencode
 
-from .models import APPLICATION_STAGES, STAGES
+from .discovery import PROVIDERS
+from .matching import assess, filter_jobs
+from .models import APPLICATION_STAGES, FIT_LABELS, JOB_TYPES, STAGES
 
 
 VIEWS = {"inbox": "All jobs", "shortlist": "Shortlist", "applications": "Applications", "archive": "Archive"}
 IST = timezone(timedelta(hours=5, minutes=30), "IST")
+LISTING_LABELS = {
+    "open": "Seen on source", "possibly_closed": "Missing on latest scan",
+    "closed": "Likely closed", "unknown": "Source not checked",
+}
+SOURCE_STATUS = {"complete": "Complete", "partial": "Partial", "failed": "Failed", None: "Unchecked"}
 
 
 def layout(title, body, active=""):
-    links = [("jobs", "/", "Workspace"), ("settings", "/settings", "Search preferences")]
+    links = [("jobs", "/", "Workspace"), ("sources", "/sources", "Sources"),
+             ("settings", "/settings", "Preferences")]
     navigation = []
     for key, url, label in links:
         current = ' aria-current="page"' if active == key else ""
@@ -27,16 +35,25 @@ def form_token(token):
     return f'<input type="hidden" name="csrf_token" value="{escape(token)}">'
 
 
-def _job_row(job):
+def _job_row(job, preferences):
     title = escape(job["title"])
     location = f' · {escape(job["location"])}' if job["location"] else ""
+    fit = assess(job, preferences)
+    closure = LISTING_LABELS[job["listing_state"]] if job["listing_state"] in {"closed", "possibly_closed"} else ""
     return f"""<li class="job-row">
 <div><a class="job-title" href="/jobs/{job['id']}">{title}</a>
-<div class="muted">{escape(job['company'])}{location}</div></div>
-<span class="stage">{STAGES[job['stage']]}</span></li>"""
+<div class="muted">{escape(job['company'])}{location}</div>
+<div class="muted">{escape(closure)}</div></div>
+<div class="badges"><span class="stage">{STAGES[job['stage']]}</span>
+<span class="stage fit-{fit.status}">{FIT_LABELS[fit.status]}</span></div></li>"""
 
 
-def workspace(jobs, token, view="inbox", search="", notice=""):
+def _options(mapping, selected):
+    return "".join(f'<option value="{key}"{" selected" if key == selected else ""}>{label}</option>'
+                   for key, label in mapping.items())
+
+
+def workspace(jobs, token, preferences, searches, view="inbox", search="", notice="", job_type="all", fit="all"):
     sections = {
         "inbox": [job for job in jobs if not job["archived"]],
         "shortlist": [job for job in jobs if not job["archived"] and job["stage"] in {"saved", "preparing"}],
@@ -45,21 +62,25 @@ def workspace(jobs, token, view="inbox", search="", notice=""):
     }
     tabs = []
     for name, label in VIEWS.items():
-        query = urlencode({"view": name, "q": search}) if search else urlencode({"view": name})
+        query = urlencode({"view": name, "q": search, "type": job_type, "fit": fit})
         current = ' aria-current="page"' if name == view else ""
         tabs.append(f'<a href="/?{escape(query)}"{current}>{label} <span>{len(sections[name])}</span></a>')
-    selected = sections[view]
-    if search:
-        terms = search.casefold().split()
-        selected = [job for job in selected
-                    if all(term in f"{job['title']} {job['company']} {job['location']}".casefold() for term in terms)]
+    selected = filter_jobs(sections[view], preferences, search, job_type, fit)
     if selected:
-        rows = f'<ul class="job-list">{"".join(map(_job_row, selected))}</ul>'
+        rows = f'<ul class="job-list">{"".join(_job_row(job, preferences) for job in selected)}</ul>'
     else:
-        empty = "No jobs match this search." if search else "No jobs in this view yet."
+        empty = "No jobs match these filters." if search or job_type != "all" or fit != "all" else "No jobs in this view yet."
         rows = f'<p class="empty">{empty}</p>'
     message = f'<p class="notice" role="status">{escape(notice)}</p>' if notice else ""
     token_input = form_token(token)
+    saved_links = []
+    for saved in searches:
+        saved_links.append(f'''<li class="saved-row"><a href="/?view={view}&amp;saved={saved["id"]}">{escape(saved["name"])}</a>
+<form method="post" action="/searches/{saved["id"]}/delete">{token_input}
+<button class="secondary" aria-label="Delete saved search {escape(saved["name"])}">Delete</button></form></li>''')
+    saved_list = f'<ul class="saved-list">{"".join(saved_links)}</ul>' if saved_links else ""
+    type_options = _options({"all": "Any job type", **JOB_TYPES}, job_type)
+    fit_options = _options({"all": "Any match status", **FIT_LABELS}, fit)
     return layout("Workspace", f"""
 <div class="page-heading"><h1>Job workspace</h1></div>
 {message}
@@ -68,7 +89,9 @@ def workspace(jobs, token, view="inbox", search="", notice=""):
 <form class="search" action="/"><input type="hidden" name="view" value="{view}">
 <label for="search">Search jobs</label><div class="search-line">
 <input id="search" name="q" type="search" placeholder="Title, company or location" value="{escape(search)}" maxlength="200">
-<button class="secondary">Search</button></div></form>
+<button class="secondary">Search</button></div>
+<div class="filters"><label for="job-type">Job type</label><select id="job-type" name="type">{type_options}</select>
+<label for="fit-filter">Match status</label><select id="fit-filter" name="fit">{fit_options}</select></div></form>
 {rows}
 </section><aside class="tools" aria-label="Job intake">
 <section class="panel intake"><h2>Add a job</h2>
@@ -80,11 +103,13 @@ def workspace(jobs, token, view="inbox", search="", notice=""):
 <label>Job description<textarea name="description" maxlength="100000" rows="3"></textarea></label>
 <p class="help">Add a link, a description, or both.</p>
 <button type="submit">Add job</button></form></section>
-<section class="panel intake"><h2>Import a Greenhouse board</h2>
-<form method="post" action="/sources/greenhouse">{token_input}
-<label>Company<input name="company" maxlength="160" required></label>
-<label>Board name<input name="token" maxlength="100" placeholder="e.g. sigmoid" required></label>
-<button class="secondary" type="submit">Import board</button></form></section>
+<section class="panel intake"><h2>Saved searches</h2>{saved_list}
+<form method="post" action="/searches">{token_input}
+<label>Name for applied filters<input name="name" required maxlength="80" placeholder="e.g. AI internships"></label>
+<input type="hidden" name="keywords" value="{escape(search)}">
+<input type="hidden" name="job_type" value="{job_type}">
+<input type="hidden" name="fit" value="{fit}">
+<button class="secondary">Save applied filters</button></form></section>
 </aside></div>""", "jobs")
 
 
@@ -93,7 +118,7 @@ def _local_time(value):
     return f'<time datetime="{escape(value)}">{date.strftime("%d %b %Y, %H:%M IST")}</time>'
 
 
-def job_detail(job, history, token):
+def job_detail(job, history, token, preferences, observations, duplicates):
     job_id = job["id"]
     title, company, location = (escape(job[field]) for field in ("title", "company", "location"))
     posting = (f'<a class="button" href="{escape(job["url"])}" target="_blank" rel="noopener noreferrer">'
@@ -114,6 +139,20 @@ def job_detail(job, history, token):
     employer_dates = "".join(f'<div><dt>{label}</dt><dd>{escape(job[field])}</dd></div>'
                              for field, label in (("posted_at", "Posted"), ("deadline", "Deadline")) if job[field])
     token_input = form_token(token)
+    fit = assess(job, preferences)
+    sources_list = "".join(
+        f'<li><a href="{escape(item["url"])}" target="_blank" rel="noopener noreferrer">'
+        f'{escape(item["company"])} · {PROVIDERS[item["provider"]]}</a>'
+        f' <span class="muted">{_local_time(item["last_seen"])}</span></li>'
+        for item in observations
+    )
+    observed = f'<h3>Source links</h3><ul>{sources_list}</ul>' if sources_list else ""
+    suggestion_links = "".join(
+        f'<li><a href="/jobs/{item["id"]}">{escape(item["title"])}</a> · {escape(item["location"] or "Location unknown")}</li>'
+        for item in duplicates
+    )
+    suggestions = (f'<section class="panel intake"><h2>Possible duplicates</h2>'
+                   f'<ul>{suggestion_links}</ul></section>') if suggestion_links else ""
     return layout(job["title"], f"""
 <a class="back" href="/">← Workspace</a>
 <header class="page-heading detail-heading"><div><h1>{title}</h1>
@@ -121,11 +160,14 @@ def job_detail(job, history, token):
 <div class="workspace detail"><div class="tools">
 <section class="panel intake"><h2>Job details</h2>
 <dl><div><dt>Source</dt><dd>{escape(job["source"])}</dd></div>
+<div><dt>Availability</dt><dd>{LISTING_LABELS[job["listing_state"]]}</dd></div>
 <div><dt>First seen</dt><dd>{_local_time(job["first_seen"])}</dd></div>
 <div><dt>Last seen</dt><dd>{_local_time(job["last_seen"])}</dd></div>{employer_dates}</dl>
+<p class="match-summary"><span class="stage fit-{fit.status}">{FIT_LABELS[fit.status]}</span> {escape(fit.reason)}</p>
+{observed}
 <div class="preserve description">{description}</div></section>
 <section class="panel intake"><h2>Application history</h2>{timeline}</section>
-</div><aside class="tools"><section class="panel intake"><h2>Application stage{archived_badge}</h2>
+{suggestions}</div><aside class="tools"><section class="panel intake"><h2>Application stage{archived_badge}</h2>
 <form method="post" action="/jobs/{job_id}/stage">{token_input}
 <label for="job-stage">Stage</label><select id="job-stage" name="stage">{options}</select>
 <label>Note <span class="muted">(optional)</span><textarea name="note" rows="4" maxlength="4000"></textarea></label>
@@ -146,5 +188,46 @@ def settings(preferences, token, saved=False):
 <label>Target locations<input name="locations" maxlength="500" value="{escape(preferences["locations"])}" required></label>
 <label>Maximum years of experience<input name="max_years" type="number" min="0" max="30"
  value="{preferences['max_years']}" required></label>
-<p class="help">These preferences are saved for matching in a later phase. Manual and board imports appear in the inbox.</p>
+<p class="help">The inbox uses these preferences for match labels. Use Review to see jobs with uncertain eligibility.</p>
 <button type="submit">Save preferences</button></form></section>""", "settings")
+
+
+def source_registry(sources, token, notice=""):
+    token_input = form_token(token)
+    rows = []
+    for source in sources:
+        checked = _local_time(source["checked_at"]) if source["checked_at"] else "Awaiting first check"
+        last_complete = ""
+        if source["last_complete"] and source["status"] != "complete":
+            last_complete = f'<br>Last complete scan {_local_time(source["last_complete"])}'
+        count = f' · {source["count"]} postings' if source["count"] is not None else ""
+        message = f'<br>{escape(source["message"])}' if source["message"] else ""
+        rows.append(f'''<li class="job-row"><div><strong>{escape(source["company"])}</strong>
+<div class="muted">{PROVIDERS[source["provider"]]} · {SOURCE_STATUS[source["status"]]}{count}<br>
+{checked}{last_complete}{message}</div></div>
+<form method="post" action="/sources/{source["id"]}/scan">{token_input}
+<button class="secondary" aria-label="Scan {escape(source["company"])}">Scan</button></form></li>''')
+    message = f'<p class="notice" role="status">{escape(notice)}</p>' if notice else ""
+    return layout("Sources", f'''
+<div class="page-heading"><h1>Job sources</h1></div>{message}
+<div class="workspace"><section class="panel">
+<div class="intake source-heading"><h2>Employer boards</h2><form method="post" action="/sources/scan">
+{token_input}<button>Scan all boards</button></form></div>
+<ul class="job-list">{"".join(rows)}</ul></section>
+<aside class="tools"><section class="panel intake"><h2>Add an employer board</h2>
+<form method="post" action="/sources">{token_input}
+<label for="provider">Provider</label><select id="provider" name="provider">{_options({"auto": "Detect from board link", **PROVIDERS}, "greenhouse")}</select>
+<label>Company<input name="company" maxlength="160" required></label>
+<label>Board name or link<input name="token" maxlength="4096" placeholder="e.g. sigmoid" required></label>
+<button type="submit">Add board</button></form></section>
+<section class="panel intake"><h2>Other job boards</h2>
+<p class="help">Use saved searches on these sites and paste promising postings into the workspace.</p>
+<ul><li><a href="https://www.linkedin.com/jobs/">LinkedIn</a></li>
+<li><a href="https://in.indeed.com/">Indeed India</a></li>
+<li><a href="https://www.naukri.com/free-job-alerts">Naukri</a></li>
+<li><a href="https://wellfound.com/location/india">Wellfound</a></li>
+<li><a href="https://www.ycombinator.com/jobs/role/software-engineer/india">YC Work at a Startup</a></li>
+<li><a href="https://internshala.com/internships/">Internshala</a></li>
+<li><a href="https://unstop.com/internships">Unstop</a></li>
+<li><a href="https://cutshort.io/jobs">Cutshort</a></li>
+<li><a href="https://www.instahyre.com/">Instahyre</a></li></ul></section></aside></div>''', "sources")
