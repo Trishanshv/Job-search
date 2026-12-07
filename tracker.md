@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 7 December 2026 (IST) · Status **Phase 2 coverage shipped** · Next phase **3 — Quiet monitoring**
+Last reviewed 7 December 2026 (IST) · Status **Phase 3 installed, phone verification pending**
 
 ## Goal
 
@@ -114,7 +114,7 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | 0 | Stop the prototype and record the build plan | Done |
 | 1 | A local app that can import, shortlist and track a posting | Done |
 | 2 | Direct employer discovery and assisted intake | Done |
-| 3 | Silent Windows monitoring and phone alerts | Next |
+| 3 | Silent Windows monitoring and phone alerts | Phone verification pending |
 | 4 | Local model for fit analysis and ranking | Planned |
 | 5 | Application preparation and follow-up workflow | Planned |
 | 6 | Measured pilot and daily-use release | Planned |
@@ -156,12 +156,13 @@ Phase 2 adds saved searches and source-run records. The durable notification que
 
 ### Phase 3 — Quiet background runs and phone alerts
 
-- [ ] Ship a windowless Windows launcher, such as a packaged GUI-subsystem worker. Verify the scheduled process tree starts directly without routing recurring runs through a console shell. Keep one worker instance and controls for pausing or running a manual scan.
-- [ ] Use per-source polling intervals and backoff. Start with five minutes for suitable direct feeds. Measure lag from first seen to push separately from each source's publishing delay.
-- [ ] Deliver high-confidence new matches through ntfy with the posting link. Add a quiet initial baseline, an optional digest for uncertain matches, per-post deduplication and retry state. Keep CV content and mailbox metadata out of pushes.
-- [ ] Record last run, source errors and queued notifications in the dashboard. Verify startup does not wake the display or open a console and that lock, sleep/resume and network loss behave as expected.
+- [x] Ship a direct `pythonw.exe` Task Scheduler action with a project working directory and per-database process lock. Provide pause and manual checks in the dashboard.
+- [x] Check sources on configurable intervals with a SmartRecruiters minimum and backoff after failures. Record source health, worker runs and notification attempts. Keep uncertain matches visible in the inbox's **Review** filter. A digest remains optional.
+- [x] Persist matching new postings in an ntfy outbox with quiet per-source baselines, cross-post deduplication, retry and expiry. Send the posting link and omit CV content, job descriptions and email metadata.
+- [x] Verify three automatic Windows task ticks on an isolated workspace using the GUI-subsystem executable. Confirm the replacement task's live baseline succeeded and the prototype stayed disabled. Simulated failure and recovery verified in tests. Physical sleep/resume remains a pilot check.
+- [ ] Confirm handset receipt and application-link opening after installing ntfy and subscribing.
 
-**Exit check.** Observe three consecutive scheduled runs without a new console window. Confirm one push on the user's phone, open the job from that push and simulate a delivery failure plus recovery. Recheck that the prototype task stays disabled.
+**Verification.** The testing agent exercised the queue, backoff and restart behavior. The bug-review agent verified the monitor UI in Edge and the Windows GUI-subsystem executable. The replacement's first live worker invocation checked 12 due boards with no fetch failures. ntfy acknowledged and cached a test with a direct employer link. Phone subscription and tap verification are in progress.
 
 ### Phase 4 — Benchmark and add a local model
 

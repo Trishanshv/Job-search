@@ -2,14 +2,16 @@ from contextlib import closing, contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
 from pathlib import Path
+import re
 import sqlite3
 
 from .discovery import STARTER_SOURCES, Scan, Source
+from .matching import assess
 from .models import FIT_LABELS, JOB_TYPES, Posting, STAGES, job_kind
 
 
 APP_ID = 0x4A534541
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
@@ -88,6 +90,34 @@ CREATE TABLE saved_searches (
     fit TEXT NOT NULL
 );
 """
+MONITOR_SCHEMA = """
+CREATE TABLE monitor_settings (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    topic TEXT NOT NULL DEFAULT '',
+    enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0, 1)),
+    interval_minutes INTEGER NOT NULL DEFAULT 5 CHECK (interval_minutes BETWEEN 5 AND 240)
+);
+INSERT INTO monitor_settings(id) VALUES (1);
+CREATE TABLE alert_baselines (
+    source_id INTEGER PRIMARY KEY REFERENCES sources(id)
+);
+CREATE TABLE alert_outbox (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+    status TEXT NOT NULL CHECK (status IN ('pending', 'sent', 'expired')),
+    created_at TEXT NOT NULL,
+    next_at TEXT NOT NULL,
+    attempts INTEGER NOT NULL DEFAULT 0,
+    last_error TEXT NOT NULL DEFAULT '',
+    message_id TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX alert_outbox_by_status ON alert_outbox(status, next_at);
+CREATE TABLE monitor_cycles (
+    id INTEGER PRIMARY KEY,
+    started_at TEXT NOT NULL,
+    finished_at TEXT NOT NULL,
+    detail TEXT NOT NULL
+);
+"""
 JOB_COLUMNS = """jobs.*, CASE (SELECT min(misses) FROM source_jobs WHERE job_id = jobs.id)
     WHEN 0 THEN 'open' WHEN 1 THEN 'possibly_closed' WHEN 2 THEN 'closed' ELSE 'unknown'
     END AS listing_state"""
@@ -127,13 +157,18 @@ class Store:
                     db.execute(statement)
                 db.executemany("UPDATE jobs SET job_type = ? WHERE id = ?",
                                [(job_kind(row["title"]), row["id"]) for row in db.execute("SELECT id, title FROM jobs")])
+                db.execute("PRAGMA user_version = 2")
+                version = 2
+            if version == 2:
+                for statement in MONITOR_SCHEMA.strip().rstrip(";").split(";"):
+                    db.execute(statement)
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             db.executemany("INSERT OR IGNORE INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
 
     @staticmethod
     def _check_schema(db) -> None:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or version not in {1, SCHEMA_VERSION}:
+        if db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or version not in {1, 2, SCHEMA_VERSION}:
             raise ValueError("This database does not match the Job Search schema.")
         for table, fields in (
             ("jobs", "id, identity, title, company, url, location, description, source, external_id, "
@@ -145,11 +180,16 @@ class Store:
             db.execute(f"SELECT {fields} FROM {table} LIMIT 0")
         if not db.execute("SELECT 1 FROM preferences WHERE id = 1").fetchone():
             raise ValueError("This database is missing its search preferences record.")
-        if version == SCHEMA_VERSION:
+        if version >= 2:
             db.execute("SELECT job_type FROM jobs LIMIT 0")
             for table in ("sources", "source_runs", "source_jobs", "saved_searches"):
                 db.execute(f"SELECT id FROM {table} LIMIT 0" if table != "source_jobs"
                            else "SELECT source_id, job_id, external_id, url, last_seen, misses FROM source_jobs LIMIT 0")
+        if version >= 3:
+            if not db.execute("SELECT topic, enabled, interval_minutes FROM monitor_settings WHERE id = 1").fetchone():
+                raise ValueError("This database is missing its monitoring settings.")
+            for table in ("alert_baselines", "alert_outbox", "monitor_cycles"):
+                db.execute(f"SELECT * FROM {table} LIMIT 0")
 
     def save_posting(self, posting: Posting) -> int:
         return self.save_postings([posting])[0]
@@ -266,6 +306,10 @@ class Store:
         now = timestamp()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            watching = db.execute("SELECT 1 FROM monitor_settings WHERE id = 1 AND enabled = 1 AND topic != ''").fetchone()
+            baselined = watching and db.execute("SELECT 1 FROM alert_baselines WHERE source_id = ?", (source_id,)).fetchone()
+            previous_max = db.execute("SELECT coalesce(max(id), 0) FROM jobs").fetchone()[0]
+            preferences = db.execute("SELECT * FROM preferences WHERE id = 1").fetchone() if baselined else None
             run_id = db.execute(
                 """INSERT INTO source_runs(source_id, status, count, message, checked_at)
                    VALUES (?, ?, ?, ?, ?) RETURNING id""",
@@ -283,6 +327,11 @@ class Store:
                     (source_id, job_id, posting.external_id, posting.url, now),
                 )
                 db.execute("INSERT OR IGNORE INTO seen VALUES (?)", (job_id,))
+                if preferences is not None and job_id > previous_max:
+                    job = dict(db.execute(f"SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,)).fetchone())
+                    if job["url"] and assess(job, preferences).status == "match":
+                        db.execute("""INSERT OR IGNORE INTO alert_outbox(job_id, status, created_at, next_at)
+                                      VALUES (?, 'pending', ?, ?)""", (job_id, now, now))
             for external_id in scan.unlisted_ids:
                 db.execute("""INSERT OR IGNORE INTO seen SELECT job_id FROM source_jobs
                               WHERE source_id = ? AND external_id = ?""", (source_id, external_id))
@@ -292,12 +341,68 @@ class Store:
                 db.execute(
                     """UPDATE source_jobs SET misses = min(2, misses + 1)
                        WHERE source_id = ? AND job_id NOT IN (SELECT job_id FROM seen)""", (source_id,))
+            if watching and (complete or (source.provider == "workable" and bool(batch)
+                                         and scan.message.startswith("Workable's public listing"))):
+                db.execute("INSERT OR IGNORE INTO alert_baselines VALUES (?)", (source_id,))
         return run_id
 
     def record_failure(self, source_id: int, message: str) -> None:
         with self._connect() as db:
             db.execute("""INSERT INTO source_runs(source_id, status, count, message, checked_at)
                           VALUES (?, 'failed', 0, ?, ?)""", (source_id, message[:400], timestamp()))
+
+    def configure_monitor(self, topic: str, enabled: bool, interval_minutes: int = 5) -> None:
+        topic = topic.strip().removeprefix("https://ntfy.sh/").rstrip("/")
+        if topic and not re.fullmatch(r"[a-zA-Z0-9_-]{20,64}", topic):
+            raise ValueError("Use a private-looking ntfy.sh topic with 20–64 letters, digits, underscores or hyphens.")
+        if enabled and not topic:
+            raise ValueError("Set your ntfy topic before enabling monitoring.")
+        if not isinstance(interval_minutes, int) or not 5 <= interval_minutes <= 240:
+            raise ValueError("Choose a scan interval from 5 to 240 minutes.")
+        with self._connect() as db:
+            db.execute("UPDATE monitor_settings SET topic = ?, enabled = ?, interval_minutes = ? WHERE id = 1",
+                       (topic, int(enabled), interval_minutes))
+
+    def monitor_settings(self) -> dict:
+        with self._connect() as db:
+            return dict(db.execute("SELECT topic, enabled, interval_minutes FROM monitor_settings WHERE id = 1").fetchone())
+
+    def alert_baselines(self) -> set[int]:
+        with self._connect() as db:
+            return {row[0] for row in db.execute("SELECT source_id FROM alert_baselines")}
+
+    def outbox(self) -> list[dict]:
+        with self._connect() as db:
+            return [dict(item) for item in db.execute("""
+                SELECT a.*, jobs.title, jobs.company FROM alert_outbox a JOIN jobs ON jobs.id = a.job_id
+                ORDER BY a.created_at DESC, a.job_id DESC LIMIT 100
+            """)]
+
+    def due_alerts(self, now: str, cutoff: str) -> list[dict]:
+        with self._connect() as db:
+            db.execute("""UPDATE alert_outbox SET status = 'expired', last_error = 'Delivery window expired.'
+                          WHERE status = 'pending' AND created_at < ?""", (cutoff,))
+            return [dict(row) for row in db.execute(
+                """SELECT job_id, attempts FROM alert_outbox WHERE status = 'pending' AND next_at <= ?
+                   ORDER BY next_at, job_id LIMIT 10""", (now,))]
+
+    def update_alert(self, job_id: int, status: str, next_at: str, error: str = "", message_id: str = "",
+                     *, attempted: bool = True) -> None:
+        with self._connect() as db:
+            db.execute("""UPDATE alert_outbox SET status = ?, next_at = ?, attempts = attempts + ?,
+                          last_error = ?, message_id = ? WHERE job_id = ? AND status = 'pending'""",
+                       (status, next_at, int(attempted), error[:400], message_id[:100], job_id))
+
+    def save_cycle(self, started_at: str, detail: str) -> None:
+        with self._connect() as db:
+            db.execute("INSERT INTO monitor_cycles(started_at, finished_at, detail) VALUES (?, ?, ?)",
+                       (started_at, timestamp(), detail))
+            db.execute("DELETE FROM monitor_cycles WHERE id <= (SELECT max(id) - 80 FROM monitor_cycles)")
+
+    def recent_cycles(self) -> list[dict]:
+        with self._connect() as db:
+            return [dict(row) for row in db.execute(
+                "SELECT started_at, finished_at, detail FROM monitor_cycles ORDER BY id DESC LIMIT 12")]
 
     def save_search(self, name, keywords="", job_type="all", fit="all") -> int:
         name, keywords = name.strip(), keywords.strip()

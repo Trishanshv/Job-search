@@ -2,7 +2,7 @@
 
 A local Windows workspace for finding software, AI/ML and data internships and entry-level jobs in India, including remote roles open to applicants in India.
 
-**Project status** · Phase 2 includes six employer-board providers, saved searches, source health, and assisted imports for other boards.
+**Project status** · Six employer-board providers, saved searches, assisted imports, and a windowless Windows worker with ntfy alerts are implemented.
 
 ## Run the local workspace
 
@@ -12,7 +12,7 @@ From the repository folder on Windows with Python 3.11 or newer:
 python -m job_search serve --open
 ```
 
-The workspace opens at [http://127.0.0.1:8765](http://127.0.0.1:8765). Press **Ctrl+C** in the launch terminal to stop it. The app stores its database in `%LOCALAPPDATA%\JobSearch\workspace.sqlite3` and starts on demand. Existing Phase 1 databases migrate on startup. Scheduled scanning and phone alerts are Phase 3 work.
+The workspace opens at [http://127.0.0.1:8765](http://127.0.0.1:8765). Press **Ctrl+C** in the launch terminal to stop it. The app stores its database in `%LOCALAPPDATA%\JobSearch\workspace.sqlite3`. Existing workspaces migrate on startup.
 
 1. Open **Sources** and scan a starter employer board or choose **Scan all boards**. To add your own, paste its official board link and choose **Detect from board link**, or select a provider and enter the board name. Paste individual jobs from other sites in **Add a job**.
 2. Use **Preferences** to set target roles, locations and experience. Apply inbox filters for job type, keywords and match status, then use **Save applied filters** to reuse the search. **Review** identifies uncertainty such as a remote role with no supported country stated.
@@ -28,6 +28,21 @@ The source screen distinguishes complete, partial and failed scans. Two complete
 - Preview current India-eligible listings from Himalayas. The preview links to its source and uses its original application links.
 
 SmartRecruiters, Personio and Workable sit alongside Greenhouse, Lever and Ashby. Workable sightings can discover jobs. Absence from its widget alone provides no closure evidence.
+
+## Enable quiet monitoring
+
+1. Install the [ntfy phone app](https://docs.ntfy.sh/subscribe/phone/) and allow notifications. On the dashboard's **Monitor** page, save your settings to create a topic or enter an existing topic. Add that topic to the phone app using the `ntfy.sh` server. Keep the topic name to yourself.
+2. In PowerShell, register the background task from the repository:
+
+   ```powershell
+   powershell -NoProfile -ExecutionPolicy Bypass -File .\scripts\Install-Monitor.ps1
+   ```
+
+3. Enable monitoring on the **Monitor** page, then select **Send test notification**. The test opens a saved employer posting when one is available. Use the activity and alert records to diagnose failures.
+
+The task runs through `pythonw.exe` while Windows is awake, online and signed in. It wakes the worker every minute to check which sources are due. Most sources default to five minutes. SmartRecruiters uses at least 15 minutes. Failures back off. The first usable scan per source establishes a quiet baseline. Later matching jobs are queued for delivery, with retries for up to 48 hours. A connection failure after ntfy accepted a request can lead to a repeat notification.
+
+Clear **Enable monitoring** in the dashboard to pause scans and phone alerts. For another workspace database, pass the same file as `-Database` to the installer and `--db` when launching the dashboard.
 
 To back up the current workspace and open a restored copy:
 

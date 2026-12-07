@@ -378,3 +378,37 @@ def test_manual_mail_and_remote_previews_do_not_write_jobs(dashboard, monkeypatc
     assert preview_url in body
     store, _, _ = dashboard
     assert store.list_jobs() == []
+
+
+def test_monitor_pages_save_settings_and_invoke_on_demand_actions(dashboard, monkeypatch):
+    token = form_token(dashboard)
+    calls = []
+
+    def run_cycle(store, force=False):
+        assert store.monitor_settings()["enabled"]
+        calls.append(("run", force))
+        return []
+
+    def publish_test(store):
+        calls.append(("test", store.monitor_settings()["topic"]))
+        return "fixture-message-id"
+
+    monkeypatch.setattr("job_search.web.run_cycle", run_cycle)
+    monkeypatch.setattr("job_search.web.publish_test", publish_test)
+    status, _, body = request(dashboard, "/monitor")
+    assert status == 200
+    assert "Monitor" in body
+
+    status, _, _ = request(
+        dashboard, "/monitor/settings",
+        {"csrf_token": token, "topic": "job-search-fixture-topic", "enabled": "1",
+         "interval_minutes": "7"},
+    )
+    assert status == 303
+    store, _, _ = dashboard
+    assert store.monitor_settings()["enabled"]
+    assert store.monitor_settings()["interval_minutes"] == 7
+
+    assert request(dashboard, "/monitor/run", {"csrf_token": token})[0] == 303
+    assert request(dashboard, "/monitor/test", {"csrf_token": token})[0] == 303
+    assert calls == [("run", True), ("test", "job-search-fixture-topic")]

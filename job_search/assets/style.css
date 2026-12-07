@@ -84,10 +84,13 @@ label + select { margin-bottom: 10px; }
 .saved-row a { min-width: 0; overflow-wrap: anywhere; }
 .saved-row form button, .source-heading form button { margin-top: 0; }
 .source-heading h2 { margin: 0; }
+.check { display: flex; align-items: center; gap: 7px; }
+.check input { width: auto; margin: 0; }
 dl { display: grid; gap: 10px 24px; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); margin: 0 0 16px; }
 dt { font-size: .8rem; color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .preserve { white-space: pre-wrap; overflow-wrap: anywhere; }
+.wrap { overflow-wrap: anywhere; }
 .description { border-top: 1px solid var(--line); padding-top: 14px; }
 .timeline { margin: 0; padding-left: 24px; }
 .timeline li + li { margin-top: 11px; }
@@ -96,5 +99,6 @@ dd { margin: 0; overflow-wrap: anywhere; }
   .frame { padding-left: 14px; padding-right: 14px; }
   .workspace { grid-template-columns: 1fr; }
   .top nav { gap: 12px; font-size: .82rem; }
+  .top .bar { flex-wrap: wrap; align-content: center; column-gap: 16px; row-gap: 3px; }
   .page-heading { margin-top: 24px; }
 }

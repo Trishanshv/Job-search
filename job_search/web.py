@@ -1,4 +1,3 @@
-from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -8,7 +7,6 @@ from pathlib import Path
 import re
 import secrets
 import sqlite3
-from threading import Lock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import views
@@ -18,6 +16,7 @@ from .discovery import Scan, Source, fetch_source
 from .greenhouse import SourceError, fetch_board
 from .matching import duplicate_suggestions
 from .models import FIT_LABELS, JOB_TYPES, Posting
+from .monitor import PushError, publish_test, run_cycle, scan_sources, worker_lock
 
 
 MAX_FORM_SIZE = 1_250_000
@@ -31,7 +30,6 @@ class DashboardServer(ThreadingHTTPServer):
     def __init__(self, store: Store, port: int):
         super().__init__(("127.0.0.1", port), DashboardHandler)
         self.store = store
-        self.scan_lock = Lock()
         self.token = secrets.token_hex(32)
         self.hosts = {f"127.0.0.1:{self.server_port}", f"localhost:{self.server_port}"}
         if self.server_port == 80:
@@ -71,8 +69,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
 <div class="page-heading"><h1>{HTTPStatus(status).phrase}</h1></div>
 <p>{escape(message)}</p><a class="back" href="/">← Workspace</a>"""))
 
-    def _check_host(self):
+    def _check_host(self, drain=False):
         if len(self.headers.get_all("Host", [])) != 1 or self.headers["Host"].lower() not in self.server.hosts:
+            if drain:
+                self._discard_small_body()
             self._error(421, "Use the local workspace address shown at startup.")
             return False
         return True
@@ -114,6 +114,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(200, views.source_registry(store.list_sources(), token, notice))
             elif address.path == "/imports":
                 self._send(200, views.imports(token))
+            elif address.path == "/monitor":
+                notice = {"saved": "Monitoring settings saved.", "ran": "Check requested. See worker activity.",
+                          "tested": "ntfy accepted the test. Check your phone."}.get(query.get("notice", [""])[0], "")
+                self._send(200, views.monitoring(store.monitor_settings(), store.recent_cycles(), store.outbox(),
+                                                 token, notice))
             elif match := JOB_PATH.fullmatch(address.path):
                 job_id = int(match[1])
                 job = store.get_job(job_id) if not match[2] else None
@@ -145,11 +150,21 @@ class DashboardHandler(BaseHTTPRequestHandler):
             raise ValueError("The form contains repeated values.")
         return {key: items[0] for key, items in values.items()}
 
+    def _discard_small_body(self):
+        # Windows can reset the connection when closing it with unread form bytes.
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            if 0 < length <= 8192 and not self.headers.get("Transfer-Encoding"):
+                self.rfile.read(length)
+        except (TimeoutError, OSError, ValueError):
+            pass
+
     def do_POST(self):
-        if not self._check_host():
+        if not self._check_host(drain=True):
             return
         origin = self.headers.get("Origin")
         if origin is not None and origin != "http://" + self.headers["Host"].lower():
+            self._discard_small_body()
             self._error(403, "Submit the form from the local workspace.")
             return
         try:
@@ -170,7 +185,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
             self._error(400, str(error))
         except LookupError as error:
             self._error(404, str(error))
-        except SourceError as error:
+        except (SourceError, PushError) as error:
             self._error(502, str(error))
         except TimeoutError:
             self._error(408, "The form took too long to arrive.")
@@ -180,6 +195,26 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _apply_form(self, path, fields):
         store = self.server.store
+        if path == "/monitor/settings":
+            current = store.monitor_settings()
+            topic = fields.get("topic", "").strip() or current["topic"]
+            if not topic:
+                topic = "job-alerts-" + secrets.token_hex(19)
+            enabled = fields.get("enabled") in {"1", "on"}
+            try:
+                interval = int(fields.get("interval_minutes", current["interval_minutes"]))
+            except ValueError as error:
+                raise ValueError("Choose a scan interval from 5 to 240 minutes.") from error
+            store.configure_monitor(topic, enabled, interval)
+            return "/monitor?notice=saved"
+        if path == "/monitor/run":
+            if not store.monitor_settings()["enabled"]:
+                raise ValueError("Enable monitoring before running a worker check.")
+            run_cycle(store, force=True)
+            return "/monitor?notice=ran"
+        if path == "/monitor/test":
+            publish_test(store)
+            return "/monitor?notice=tested"
         if path in {"/imports/jsonld", "/imports/jobops"}:
             content = fields.get("content", "")
             if path == "/imports/jobops":
@@ -196,14 +231,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
             return f"/jobs/{store.save_posting(posting)}"
         if path == "/sources/greenhouse":
             source = Source("greenhouse", fields.get("token", ""), fields.get("company", "")).validated()
-            if not self.server.scan_lock.acquire(blocking=False):
-                raise ValueError("A board scan is already running.")
-            try:
+            with worker_lock(store.path) as acquired:
+                if not acquired:
+                    raise ValueError("A board scan is already running.")
                 source_id = store.save_source(source)
                 postings = fetch_board(source.token, source.company)
                 store.record_scan(source_id, Scan(postings, False, "Legacy import. Scan again from Sources to check completeness."))
-            finally:
-                self.server.scan_lock.release()
             return "/?" + urlencode({"imported": len(postings)})
         if path == "/sources":
             store.save_source(Source(fields.get("provider", ""), fields.get("token", ""), fields.get("company", "")))
@@ -211,13 +244,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
         source_match = SOURCE_SCAN_PATH.fullmatch(path)
         if path == "/sources/scan" or source_match:
             ids = [int(source_match[1])] if source_match else [item["id"] for item in store.list_sources()]
-            if not self.server.scan_lock.acquire(blocking=False):
-                raise ValueError("A board scan is already running.")
-            try:
-                with ThreadPoolExecutor(max_workers=3) as workers:
-                    list(workers.map(self._scan_source, ids))
-            finally:
-                self.server.scan_lock.release()
+            with worker_lock(store.path) as acquired:
+                if not acquired:
+                    raise ValueError("A board scan is already running.")
+                list(scan_sources(store, ids, fetch_source))
             return f"/sources?checked={len(ids)}"
         if path == "/searches":
             search_id = store.save_search(fields.get("name", ""), fields.get("keywords", ""),
@@ -245,15 +275,6 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 store.set_archived(job_id, archived == "1")
             return f"/jobs/{job_id}"
         raise LookupError("Page not found.")
-
-    def _scan_source(self, source_id):
-        store = self.server.store
-        source = store.get_source(source_id)
-        try:
-            store.record_scan(source_id, fetch_source(source))
-        except (SourceError, ValueError) as error:
-            store.record_failure(source_id, str(error))
-
 
 def create_server(store, port=0):
     return DashboardServer(store, port)

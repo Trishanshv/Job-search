@@ -18,7 +18,7 @@ SOURCE_STATUS = {"complete": "Complete", "partial": "Partial", "failed": "Failed
 
 def layout(title, body, active=""):
     links = [("jobs", "/", "Workspace"), ("sources", "/sources", "Sources"),
-             ("settings", "/settings", "Preferences")]
+             ("settings", "/settings", "Preferences"), ("monitor", "/monitor", "Monitor")]
     navigation = []
     for key, url, label in links:
         current = ' aria-current="page"' if active == key else ""
@@ -271,3 +271,39 @@ def imports(token, *, mail_links=None, remote=None):
 <section class="panel intake"><h2>Himalayas remote jobs</h2><form method="post" action="/imports/remote">{token_input}
 <button class="secondary" type="submit">Preview India-eligible jobs</button></form></section>
 </div>''', "sources")
+
+
+def monitoring(settings, cycles, alerts, token, notice=""):
+    token_input = form_token(token)
+    status = "Active" if settings["enabled"] else "Paused"
+    topic = settings["topic"]
+    checked = " checked" if settings["enabled"] else ""
+    endpoint = (f'<p>Phone topic <code class="wrap">{escape(topic)}</code></p>'
+                f'<p><a href="https://ntfy.sh/{escape(topic)}" target="_blank" '
+                'rel="noopener noreferrer">Open my ntfy topic</a></p>') if topic else ""
+    cycles_list = "".join(f'<li>{_local_time(item["finished_at"])} · {escape(item["detail"])}</li>' for item in cycles)
+    cycle_history = f'<ol class="timeline">{cycles_list}</ol>' if cycles_list else '<p class="muted">No worker runs yet.</p>'
+    alert_list = "".join(
+        f'<li><a href="/jobs/{item["job_id"]}">{escape(item["title"])}</a> · {escape(item["company"])}<br>'
+        f'{item["status"].title()} · {item["attempts"]} attempts <span class="muted">{escape(item["last_error"])}</span></li>'
+        for item in alerts)
+    deliveries = f'<ol class="timeline">{alert_list}</ol>' if alert_list else '<p class="muted">No alerts queued yet.</p>'
+    banner = f'<p class="notice" role="status">{escape(notice)}</p>' if notice else ""
+    return layout("Monitor", f'''
+<div class="page-heading"><h1>Job monitor</h1></div>{banner}
+<div class="workspace"><div class="tools">
+<section class="panel intake"><h2>Worker activity</h2><p class="match-summary">Monitoring <strong>{status}</strong></p>
+{cycle_history}</section>
+<section class="panel intake"><h2>Phone alerts</h2>{deliveries}</section>
+</div><aside class="tools">
+<section class="panel intake"><h2>Monitoring settings</h2>{endpoint}
+<p class="help">Install <a href="https://docs.ntfy.sh/subscribe/phone/" target="_blank" rel="noopener noreferrer">ntfy on your phone</a>,
+allow notifications, and subscribe to this topic on ntfy.sh before sending a test.</p>
+<form method="post" action="/monitor/settings">{token_input}
+<label class="check"><input type="checkbox" name="enabled" value="1"{checked}> Enable monitoring</label>
+<label>Scan interval (minutes)<input name="interval_minutes" type="number" min="5" max="240" value="{settings["interval_minutes"]}" required></label>
+<label>ntfy topic<input name="topic" autocomplete="off" placeholder="Leave blank to keep or create a topic" maxlength="90"></label>
+<button type="submit">Save monitor settings</button></form></section>
+<section class="panel intake"><form method="post" action="/monitor/run">{token_input}<button>Check boards now</button></form>
+<form method="post" action="/monitor/test">{token_input}<button class="secondary">Send test notification</button></form>
+</section></aside></div>''', "monitor")

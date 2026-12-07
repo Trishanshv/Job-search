@@ -33,6 +33,8 @@ def test_phase_one_workspace_migrates_and_preserves_history_preferences_and_iden
     assert store.get_job(27)["deadline"] == "2026-12-14"
     assert store.stage_history(27)[0]["note"] == "Submitted before migration"
     assert store.get_preferences()["roles"] == "Backend, Data"
+    assert not store.monitor_settings()["enabled"]
+    assert store.outbox() == []
 
     source = Source("greenhouse", "example", "Example Labs")
     source_id = store.save_source(source)
