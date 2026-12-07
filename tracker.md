@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 7 December 2026 (IST) · Status **Phase 3 installed, phone verification pending**
+Last reviewed 7 December 2026 (IST) · Status **Phase 3 complete** · Next phase **4 — Local model**
 
 ## Goal
 
@@ -114,8 +114,8 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | 0 | Stop the prototype and record the build plan | Done |
 | 1 | A local app that can import, shortlist and track a posting | Done |
 | 2 | Direct employer discovery and assisted intake | Done |
-| 3 | Silent Windows monitoring and phone alerts | Phone verification pending |
-| 4 | Local model for fit analysis and ranking | Planned |
+| 3 | Silent Windows monitoring and phone alerts | Done |
+| 4 | Local model for fit analysis and ranking | Next |
 | 5 | Application preparation and follow-up workflow | Planned |
 | 6 | Measured pilot and daily-use release | Planned |
 | 7 | Optional off-PC monitoring | Later |
@@ -160,9 +160,9 @@ Phase 2 adds saved searches and source-run records. The durable notification que
 - [x] Check sources on configurable intervals with a SmartRecruiters minimum and backoff after failures. Record source health, worker runs and notification attempts. Keep uncertain matches visible in the inbox's **Review** filter. A digest remains optional.
 - [x] Persist matching new postings in an ntfy outbox with quiet per-source baselines, cross-post deduplication, retry and expiry. Send the posting link and omit CV content, job descriptions and email metadata.
 - [x] Verify three automatic Windows task ticks on an isolated workspace using the GUI-subsystem executable. Confirm the replacement task's live baseline succeeded and the prototype stayed disabled. Simulated failure and recovery verified in tests. Physical sleep/resume remains a pilot check.
-- [ ] Confirm handset receipt and application-link opening after installing ntfy and subscribing.
+- [x] Confirm handset receipt and application-link opening after installing ntfy and subscribing.
 
-**Verification.** The testing agent exercised the queue, backoff and restart behavior. The bug-review agent verified the monitor UI in Edge and the Windows GUI-subsystem executable. The replacement's first live worker invocation checked 12 due boards with no fetch failures. ntfy acknowledged and cached a test with a direct employer link. Phone subscription and tap verification are in progress.
+**Verification.** All 80 tests passed with Edge enabled, including queue, backoff and restart behavior. The bug-review agent verified the monitor UI in Edge and the Windows GUI-subsystem executable. The replacement's first live worker invocation checked 12 due boards with no fetch failures. The user confirmed that a fresh ntfy notification arrived on Android and that tapping it opened the employer posting.
 
 ### Phase 4 — Benchmark and add a local model
 
