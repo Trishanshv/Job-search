@@ -84,8 +84,8 @@ def normalize_board(token: str, company: str, payload: dict) -> list[Posting]:
     return postings
 
 
-def fetch_payload(url: str, host: str):
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": "PersonalJobSearch/0.1"})
+def fetch_bytes(url: str, host: str, accept: str = "application/json"):
+    request = Request(url, headers={"Accept": accept, "User-Agent": "PersonalJobSearch/0.1"})
     try:
         with urlopen(request, timeout=15) as response:
             if not response.geturl().startswith(f"https://{host}/"):
@@ -93,11 +93,18 @@ def fetch_payload(url: str, host: str):
             body = response.read(MAX_RESPONSE + 1)
         if len(body) > MAX_RESPONSE:
             raise SourceError("The response exceeded the import size limit.")
-        return json.loads(body)
+        return body
     except HTTPError as error:
         raise SourceError(f"The source returned HTTP {error.code}. Check the board name or try again.") from error
-    except (URLError, TimeoutError, UnicodeError, json.JSONDecodeError, OSError) as error:
+    except (URLError, TimeoutError, OSError) as error:
         raise SourceError("Could not load this source. Check the board name or try again.") from error
+
+
+def fetch_payload(url: str, host: str):
+    try:
+        return json.loads(fetch_bytes(url, host))
+    except (UnicodeError, json.JSONDecodeError) as error:
+        raise SourceError("The source returned invalid JSON.") from error
 
 
 def fetch_board(token: str, company: str) -> list[Posting]:

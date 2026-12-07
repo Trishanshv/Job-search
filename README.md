@@ -2,7 +2,7 @@
 
 A local Windows workspace for finding software, AI/ML and data internships and entry-level jobs in India, including remote roles open to applicants in India.
 
-**Project status** · Phase 2 adds Greenhouse, Lever and Ashby employer boards, saved searches, and source health to the local job inbox and application tracker.
+**Project status** · Phase 2 includes six employer-board providers, saved searches, source health, and assisted imports for other boards.
 
 ## Run the local workspace
 
@@ -19,6 +19,15 @@ The workspace opens at [http://127.0.0.1:8765](http://127.0.0.1:8765). Press **C
 3. Open a job and set its stage to **Saved**, **Applied** or **Interview**. Each change and note is saved. The **Applications** and **Archive** views retain tracked jobs even if the source later stops listing them.
 
 The source screen distinguishes complete, partial and failed scans. Two complete misses on every known direct source mark a posting **Likely closed**. A later sighting restores its availability and leaves application history intact.
+
+**Sources → Import a job alert, career-page listing or JobOps export** adds these options:
+
+- Paste an original saved-search email from LinkedIn, Indeed, Naukri or Wellfound. Direct job links open a prefilled intake form. Review links and add the job details before saving. Redirect and tracking-only links may be omitted.
+- Paste a specific employer posting's URL and its JobPosting JSON-LD or page source. The importer reads the pasted data locally.
+- Paste your JobOps `GET /api/jobs` JSON response after signing in to your own local JobOps instance. The importer accepts the jobs list or its API response envelope.
+- Preview current India-eligible listings from Himalayas. The preview links to its source and uses its original application links.
+
+SmartRecruiters, Personio and Workable sit alongside Greenhouse, Lever and Ashby. Workable sightings can discover jobs. Absence from its widget alone provides no closure evidence.
 
 To back up the current workspace and open a restored copy:
 

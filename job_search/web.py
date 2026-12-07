@@ -2,6 +2,7 @@ from concurrent.futures import ThreadPoolExecutor
 from html import escape
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
 import logging
 from pathlib import Path
 import re
@@ -11,6 +12,7 @@ from threading import Lock
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import views
+from .coverage import board_alert_links, import_jsonld, jobops_rows, remote_preview
 from .db import Store
 from .discovery import Scan, Source, fetch_source
 from .greenhouse import SourceError, fetch_board
@@ -99,7 +101,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 imported = query.get("imported", [""])[0]
                 notice = f"Board imported. {imported} postings processed." if imported.isascii() and imported.isdecimal() else ""
                 self._send(200, views.workspace(store.list_jobs(include_archived=True), token, store.get_preferences(),
-                                                searches, view, search, notice, kind, fit))
+                                                searches, view, search, notice, kind, fit, query.get("url", [""])[0][:4096]))
             elif address.path == "/assets/style.css":
                 self._send(200, CSS.read_bytes(), media="text/css; charset=utf-8")
             elif address.path == "/health":
@@ -110,6 +112,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 checked = query.get("checked", [""])[0]
                 notice = f"Checked {checked} board(s). See the status for each source." if checked.isascii() and checked.isdecimal() else ""
                 self._send(200, views.source_registry(store.list_sources(), token, notice))
+            elif address.path == "/imports":
+                self._send(200, views.imports(token))
             elif match := JOB_PATH.fullmatch(address.path):
                 job_id = int(match[1])
                 job = store.get_job(job_id) if not match[2] else None
@@ -153,7 +157,14 @@ class DashboardHandler(BaseHTTPRequestHandler):
             if not secrets.compare_digest(fields.pop("csrf_token", "").encode(), self.server.token.encode()):
                 self._error(403, "Reload the workspace before submitting the form.")
                 return
-            destination = self._apply_form(urlsplit(self.path).path, fields)
+            path = urlsplit(self.path).path
+            if path == "/imports/mail":
+                self._send(200, views.imports(self.server.token, mail_links=board_alert_links(fields.get("content", ""))))
+                return
+            if path == "/imports/remote":
+                self._send(200, views.imports(self.server.token, remote=remote_preview()))
+                return
+            destination = self._apply_form(path, fields)
             self._send(303, location=destination)
         except ValueError as error:
             self._error(400, str(error))
@@ -169,6 +180,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _apply_form(self, path, fields):
         store = self.server.store
+        if path in {"/imports/jsonld", "/imports/jobops"}:
+            content = fields.get("content", "")
+            if path == "/imports/jobops":
+                try:
+                    postings = jobops_rows(json.loads(content))
+                except json.JSONDecodeError as error:
+                    raise ValueError("Paste a valid JSON response from JobOps.") from error
+            else:
+                postings = import_jsonld(fields.get("url", "").strip(), content)
+            return "/?" + urlencode({"imported": len(store.save_postings(postings))})
         if path == "/jobs":
             posting = Posting(**{name: fields.get(name, "") for name in
                                 ("title", "company", "url", "location", "description")})

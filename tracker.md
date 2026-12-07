@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 7 December 2026 (IST) · Status **Phase 2 core complete** · Next phase **3 — Quiet monitoring**
+Last reviewed 7 December 2026 (IST) · Status **Phase 2 coverage shipped** · Next phase **3 — Quiet monitoring**
 
 ## Goal
 
@@ -113,7 +113,7 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | --- | --- | --- |
 | 0 | Stop the prototype and record the build plan | Done |
 | 1 | A local app that can import, shortlist and track a posting | Done |
-| 2 | Reliable direct employer discovery and comparison of extra sources | Core done |
+| 2 | Direct employer discovery and assisted intake | Done |
 | 3 | Silent Windows monitoring and phone alerts | Next |
 | 4 | Local model for fit analysis and ranking | Planned |
 | 5 | Application preparation and follow-up workflow | Planned |
@@ -148,13 +148,11 @@ Phase 2 adds saved searches and source-run records. The durable notification que
 - [x] Require two complete misses per known source before inferring closure. Reopen a reappearing posting without changing its application stage or history.
 - [x] Add links to native searches on LinkedIn, Indeed, Naukri and Wellfound and direct searches on niche boards. Manual intake is available for leads from these sites.
 
-**Optional coverage follow-on**
+- [x] Validate SmartRecruiters, Personio and Workable against representative employers. Add a pasted JobPosting JSON-LD path for independently sourced employer postings. Treat Workable as sightings-only, including when it repeats a listing across locations.
+- [x] Apply Himalayas' attribution, original link and expiry conditions to a live preview. Keep FresherFlow as an external source because its repository has no detected reuse license. [Himalayas API](https://himalayas.app/api) · [FresherFlow](https://github.com/FresherFlow/India-Jobs-Internships)
+- [x] Add assisted imports for the installed JobOps response shape and saved-search email links. Both use user-supplied data. A live authenticated JobOps import and automatic mailbox intake still depend on account access.
 
-- [ ] Trial Scout Engine's JSON-LD, SmartRecruiters and Personio support against representative employers. Fix and test Workable before enabling it. Compare unique relevant matches before widening career-page crawling.
-- [ ] Verify community feed reuse terms before import. Himalayas documents app use with attribution, unmodified apply links and expired-job removal. FresherFlow has no GitHub-detected license. [Himalayas API terms and usage](https://himalayas.app/api) · [FresherFlow](https://github.com/FresherFlow/India-Jobs-Internships)
-- [ ] Trial the optional JobOps import after the local service is running. The Phase 2 read probe found the local API unavailable. Evaluate account-alert intake once the user enables saved searches or authorizes a dedicated mailbox connection.
-
-**Verification.** All 58 automated tests passed with Edge enabled. A live scan stored 44 Sigmoid Greenhouse postings and 42 Hevo Data Lever postings in one temporary workspace. Offline tests cover Phase 1 migration, cross-post merging, partial and failed scans, scan completeness and source-health reporting. An independent Edge workflow exercised source setup, saved filters, closure, reopening and application history. Ashby live access and account-specific imports remain unverified.
+**Verification.** A live scan stored 44 Sigmoid Greenhouse and 42 Hevo Data Lever postings in one temporary workspace. Later live probes returned 9 Bolna Ashby, 111 Freshworks SmartRecruiters, 7 Cuculus Personio, and 23 combined Richpanel and BestEx Workable listings. The latter sources included India internships. An independent Edge workflow exercised source setup, saved filters, closure, reopening and application history. Automated fixtures cover assisted import and cross-post history preservation. The Himalayas preview returned 20 current rows in the live check.
 
 ### Phase 3 — Quiet background runs and phone alerts
 

@@ -1,5 +1,6 @@
 from html.parser import HTMLParser
 from http.client import HTTPConnection
+import json
 from threading import Thread
 from urllib.parse import urlencode
 
@@ -314,3 +315,66 @@ def test_registered_provider_failure_is_visible_without_losing_saved_jobs(
     status, _, body = request(dashboard, "/sources")
     assert status == 200
     assert "Provider temporarily unavailable" in body
+
+
+def test_manual_jsonld_and_jobops_imports_keep_one_application_record(dashboard):
+    token = form_token(dashboard)
+    url = "https://example.com/careers?jobId=124"
+    posting = {
+        "@type": "JobPosting",
+        "title": "Backend Software Intern",
+        "hiringOrganization": {"name": "Example Labs"},
+        "description": "<p>Implement Python features.</p>",
+        "employmentType": "INTERN",
+    }
+    status, _, _ = request(
+        dashboard, "/imports/jsonld",
+        {"csrf_token": token, "url": url, "content": json.dumps(posting)},
+    )
+    assert status == 303
+
+    store, _, _ = dashboard
+    original, = store.list_jobs()
+    job_id = original["id"]
+    store.set_stage(job_id, "applied", "Submitted via employer")
+    result = {"success": True, "data": {"jobs": [{
+        "id": "test-jobops-124",
+        "title": posting["title"],
+        "employer": "Example Labs",
+        "jobUrl": url + "&utm_source=jobops",
+    }]}}
+    status, _, _ = request(
+        dashboard, "/imports/jobops",
+        {"csrf_token": token, "content": json.dumps(result)},
+    )
+    assert status == 303
+    job, = store.list_jobs()
+    assert job["id"] == job_id
+    assert job["job_type"] == "internship"
+    assert job["stage"] == "applied"
+    assert store.stage_history(job_id)[0]["note"] == "Submitted via employer"
+
+
+def test_manual_mail_and_remote_previews_do_not_write_jobs(dashboard, monkeypatch):
+    token = form_token(dashboard)
+    email_url = "https://www.linkedin.com/jobs/view/4321000123"
+    email = f"Subject: Fixture private details\n\n{email_url}\n"
+    status, _, body = request(
+        dashboard, "/imports/mail", {"csrf_token": token, "content": email},
+    )
+    assert status == 200
+    assert "Add LinkedIn job" in body
+    assert email_url in body
+    assert "Fixture private details" not in body
+
+    preview_url = "https://himalayas.app/companies/example/jobs/software-engineer?campaign=feed"
+    monkeypatch.setattr("job_search.web.remote_preview", lambda: [
+        ("India-remote Software Role", "Example Labs", preview_url),
+    ])
+    status, _, body = request(dashboard, "/imports/remote", {"csrf_token": token})
+    assert status == 200
+    assert "India-remote Software Role" in body
+    assert "Himalayas" in body
+    assert preview_url in body
+    store, _, _ = dashboard
+    assert store.list_jobs() == []

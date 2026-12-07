@@ -127,8 +127,8 @@ class Store:
                     db.execute(statement)
                 db.executemany("UPDATE jobs SET job_type = ? WHERE id = ?",
                                [(job_kind(row["title"]), row["id"]) for row in db.execute("SELECT id, title FROM jobs")])
-                db.executemany("INSERT INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
+            db.executemany("INSERT OR IGNORE INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
 
     @staticmethod
     def _check_schema(db) -> None:

@@ -49,6 +49,14 @@ def posting_key(url: str) -> str:
             greenhouse_id = match.group(1)
     if greenhouse_id:
         return "greenhouse:" + greenhouse_id
+    if host in {"linkedin.com", "www.linkedin.com", "in.linkedin.com"}:
+        linked = re.fullmatch(r"/jobs/view/(?:[\w-]+-)?(\d+)/?", parts.path)
+        if linked:
+            return "linkedin:" + linked[1]
+    if host in {"indeed.com", "www.indeed.com", "in.indeed.com"} and parts.path == "/viewjob":
+        indeed_id = next((value for name, value in params if name == "jk" and re.fullmatch(r"[\w-]+", value)), "")
+        if indeed_id:
+            return "indeed:" + indeed_id
     authority = f"[{host}]" if ":" in host else host
     default_port = 443 if parts.scheme == "https" else 80
     if port is not None and port != default_port:

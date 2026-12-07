@@ -53,7 +53,7 @@ def _options(mapping, selected):
                    for key, label in mapping.items())
 
 
-def workspace(jobs, token, preferences, searches, view="inbox", search="", notice="", job_type="all", fit="all"):
+def workspace(jobs, token, preferences, searches, view="inbox", search="", notice="", job_type="all", fit="all", url=""):
     sections = {
         "inbox": [job for job in jobs if not job["archived"]],
         "shortlist": [job for job in jobs if not job["archived"] and job["stage"] in {"saved", "preparing"}],
@@ -99,7 +99,7 @@ def workspace(jobs, token, preferences, searches, view="inbox", search="", notic
 <label>Job title<input name="title" maxlength="240" required></label>
 <label>Company<input name="company" maxlength="160" required></label>
 <label>Location<input name="location" maxlength="240"></label>
-<label>Posting link<input name="url" type="url" maxlength="4096"></label>
+<label>Posting link<input name="url" type="url" maxlength="4096" value="{escape(url)}"></label>
 <label>Job description<textarea name="description" maxlength="100000" rows="3"></textarea></label>
 <p class="help">Add a link, a description, or both.</p>
 <button type="submit">Add job</button></form></section>
@@ -221,6 +221,7 @@ def source_registry(sources, token, notice=""):
 <label>Board name or link<input name="token" maxlength="4096" placeholder="e.g. sigmoid" required></label>
 <button type="submit">Add board</button></form></section>
 <section class="panel intake"><h2>Other job boards</h2>
+<p><a href="/imports">Import a job alert, career-page listing or JobOps export</a></p>
 <p class="help">Use saved searches on these sites and paste promising postings into the workspace.</p>
 <ul><li><a href="https://www.linkedin.com/jobs/">LinkedIn</a></li>
 <li><a href="https://in.indeed.com/">Indeed India</a></li>
@@ -231,3 +232,42 @@ def source_registry(sources, token, notice=""):
 <li><a href="https://unstop.com/internships">Unstop</a></li>
 <li><a href="https://cutshort.io/jobs">Cutshort</a></li>
 <li><a href="https://www.instahyre.com/">Instahyre</a></li></ul></section></aside></div>''', "sources")
+
+
+def imports(token, *, mail_links=None, remote=None):
+    token_input = form_token(token)
+    preview = ""
+    if mail_links is not None:
+        rows = "".join(f'<li><a href="/?{escape(urlencode({"url": url}))}">Add {escape(label)} job</a> '
+                       f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">Open posting</a></li>'
+                       for label, url in mail_links)
+        preview = (f'<section class="panel intake"><h2>Job links from this email</h2>'
+                   f'{f"<ul>{rows}</ul>" if rows else "<p>No supported direct job links were found.</p>"}</section>')
+    if remote is not None:
+        rows = "".join(f'<li><strong>{escape(title)}</strong> · {escape(company)} '
+                       f'<a href="{escape(url)}" target="_blank" rel="noopener noreferrer">Apply</a></li>'
+                       for title, company, url in remote)
+        preview = (f'<section class="panel intake"><h2>Remote job preview</h2>'
+                   f'<p>Source <a href="https://himalayas.app/">Himalayas</a>. Listings are checked on demand.</p>'
+                   f'{f"<ul>{rows}</ul>" if rows else "<p>No current listings in this preview.</p>"}</section>')
+    return layout("Import leads", f'''
+<a class="back" href="/sources">← Sources</a><div class="page-heading"><h1>Import leads</h1></div>
+<div class="tools">{preview}
+<section class="panel intake"><h2>Saved-search email</h2>
+<p class="help">Paste the original email source. Supported direct links open a prefilled job form. The email is processed locally and discarded.</p>
+<form method="post" action="/imports/mail">{token_input}
+<label>Email source<textarea name="content" rows="4" required></textarea></label>
+<button type="submit">Find job links</button></form></section>
+<section class="panel intake"><h2>Employer JobPosting data</h2>
+<form method="post" action="/imports/jsonld">{token_input}
+<label>Employer posting URL<input name="url" type="url" required></label>
+<label>JobPosting JSON-LD or page source<textarea name="content" rows="4" required></textarea></label>
+<button type="submit">Import postings</button></form></section>
+<section class="panel intake"><h2>JobOps export</h2>
+<p class="help">Paste the JSON response from your signed-in JobOps jobs API.</p>
+<form method="post" action="/imports/jobops">{token_input}
+<label>Jobs JSON<textarea name="content" rows="4" required></textarea></label>
+<button type="submit">Import JobOps jobs</button></form></section>
+<section class="panel intake"><h2>Himalayas remote jobs</h2><form method="post" action="/imports/remote">{token_input}
+<button class="secondary" type="submit">Preview India-eligible jobs</button></form></section>
+</div>''', "sources")

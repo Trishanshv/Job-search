@@ -7,18 +7,25 @@ from .greenhouse import BOARD_HOST, SourceError, _description, fetch_payload, no
 from .models import Posting, job_kind
 
 
-PROVIDERS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby"}
+PROVIDERS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby",
+             "smartrecruiters": "SmartRecruiters", "personio": "Personio", "workable": "Workable"}
 BOARD_LINK_HOSTS = {
     "greenhouse": {"boards.greenhouse.io", "job-boards.greenhouse.io"},
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
     "ashby": {"jobs.ashbyhq.com"},
+    "smartrecruiters": {"careers.smartrecruiters.com", "jobs.smartrecruiters.com"},
+    "personio": set(),
+    "workable": {"apply.workable.com"},
 }
+PERSONIO_HOST = re.compile(r"([a-z0-9-]+)\.jobs\.personio\.(de|com)", re.I)
 STARTER_SOURCES = (
     ("greenhouse", "sigmoid", "Sigmoid"), ("greenhouse", "groww", "Groww"),
     ("greenhouse", "razorpaysoftwareprivatelimited", "Razorpay"),
     ("greenhouse", "gravitonresearchcapital", "Graviton Research Capital"),
     ("lever", "hevodata", "Hevo Data"), ("lever", "cred", "CRED"), ("lever", "zeta", "Zeta"),
     ("ashby", "bolna", "Bolna"), ("ashby", "perplexity", "Perplexity"),
+    ("smartrecruiters", "Freshworks", "Freshworks"), ("personio", "cuculus-gmbh", "Cuculus"),
+    ("workable", "richpanel-1", "Richpanel"), ("workable", "bestex-research", "BestEx Research"),
 )
 
 
@@ -37,17 +44,24 @@ class Source:
         provider = self.provider
         if "://" in token:
             url = urlsplit(token)
+            personio = PERSONIO_HOST.fullmatch(url.netloc)
             if provider == "auto":
-                provider = next((name for name, hosts in BOARD_LINK_HOSTS.items() if url.netloc.lower() in hosts), "")
-            if (url.scheme != "https" or url.netloc.lower() not in BOARD_LINK_HOSTS.get(provider, set())
-                    or not url.path.strip("/")):
+                provider = "personio" if personio else next(
+                    (name for name, hosts in BOARD_LINK_HOSTS.items() if url.netloc.lower() in hosts), "")
+            if url.scheme == "https" and provider == "personio" and personio:
+                token = personio[1].lower() + (":com" if personio[2].lower() == "com" else "")
+            elif (url.scheme != "https" or url.netloc.lower() not in BOARD_LINK_HOSTS.get(provider, set())
+                    or not url.path.strip("/") or url.path.strip("/").split("/")[0] == "j"):
                 raise ValueError("Use an official job board link for the selected provider.")
-            token = url.path.strip("/").split("/")[0]
-            if url.hostname == "jobs.eu.lever.co":
-                token = "eu:" + token
+            else:
+                token = url.path.strip("/").split("/")[0]
+                if url.hostname == "jobs.eu.lever.co":
+                    token = "eu:" + token
         if provider not in PROVIDERS:
             raise ValueError("Choose a supported provider, or paste an official board link to detect it.")
-        pattern = r"(?:eu:)?[\w-]{1,100}" if provider == "lever" else r"[\w-]{1,100}"
+        pattern = {
+            "lever": r"(?:eu:)?[\w-]{1,100}", "personio": r"[a-zA-Z0-9-]{1,100}(?::com)?",
+        }.get(provider, r"[\w-]{1,100}")
         if not re.fullmatch(pattern, token, flags=re.ASCII) or not company or len(company) > 160:
             raise ValueError("Enter an employer name and a valid board name or board link.")
         return Source(provider, token, company)
@@ -168,6 +182,9 @@ def fetch_source(source: Source) -> Scan:
         host = "api.ashbyhq.com"
         data = fetch_payload(f"https://{host}/posting-api/job-board/{source.token}", host)
         return normalize_ashby(source.token, source.company, data)
+    if source.provider != "lever":
+        from .coverage import fetch_employer
+        return fetch_employer(source)
     region, _, token = source.token.rpartition(":")
     host = "api.eu.lever.co" if region == "eu" else "api.lever.co"
     size, maximum_pages = 100, 12
