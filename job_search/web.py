@@ -13,14 +13,15 @@ from . import views
 from .coverage import board_alert_links, import_jsonld, jobops_rows, remote_preview
 from .db import Store
 from .discovery import Scan, Source, fetch_source
+from .fit_worker import FitWorker, fit_scores, get_fit, get_profile, queue_fit, save_profile, set_override
 from .greenhouse import SourceError, fetch_board
-from .matching import duplicate_suggestions
+from .matching import assess, duplicate_suggestions
 from .models import FIT_LABELS, JOB_TYPES, Posting
 from .monitor import PushError, publish_test, run_cycle, scan_sources, worker_lock
 
 
 MAX_FORM_SIZE = 1_250_000
-JOB_PATH = re.compile(r"/jobs/([1-9][0-9]{0,17})(?:/(stage|archive))?")
+JOB_PATH = re.compile(r"/jobs/([1-9][0-9]{0,17})(?:/(stage|archive|fit|fit-override))?")
 SOURCE_SCAN_PATH = re.compile(r"/sources/([1-9][0-9]{0,17})/scan")
 SEARCH_DELETE_PATH = re.compile(r"/searches/([1-9][0-9]{0,17})/delete")
 CSS = Path(__file__).with_name("assets") / "style.css"
@@ -34,6 +35,11 @@ class DashboardServer(ThreadingHTTPServer):
         self.hosts = {f"127.0.0.1:{self.server_port}", f"localhost:{self.server_port}"}
         if self.server_port == 80:
             self.hosts.update({"127.0.0.1", "localhost"})
+        self.fit_worker = FitWorker(store)
+
+    def server_close(self):
+        self.fit_worker.close()
+        super().server_close()
 
 
 class DashboardHandler(BaseHTTPRequestHandler):
@@ -100,14 +106,23 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 fit = fit if fit in FIT_LABELS else "all"
                 imported = query.get("imported", [""])[0]
                 notice = f"Board imported. {imported} postings processed." if imported.isascii() and imported.isdecimal() else ""
-                self._send(200, views.workspace(store.list_jobs(include_archived=True), token, store.get_preferences(),
-                                                searches, view, search, notice, kind, fit, query.get("url", [""])[0][:4096]))
+                jobs = store.list_jobs(include_archived=True)
+                preferences = store.get_preferences()
+                ranked = query.get("order", [""])[0] == "fit"
+                if ranked:
+                    scores = fit_scores(store, jobs)
+                    order = {"match": 0, "review": 1, "exclude": 2}
+                    jobs.sort(key=lambda job: (order[assess(job, preferences).status], -scores.get(job["id"], -1)))
+                self._send(200, views.workspace(jobs, token, preferences, searches, view, search, notice, kind, fit,
+                                                query.get("url", [""])[0][:4096], ranked))
             elif address.path == "/assets/style.css":
                 self._send(200, CSS.read_bytes(), media="text/css; charset=utf-8")
             elif address.path == "/health":
                 self._send(200, '{"status":"ok"}', media="application/json")
             elif address.path == "/settings":
                 self._send(200, views.settings(store.get_preferences(), token, "saved" in query))
+            elif address.path == "/fit-profile":
+                self._send(200, views.fit_profile(get_profile(store), token, "saved" in query))
             elif address.path == "/sources":
                 checked = query.get("checked", [""])[0]
                 notice = f"Checked {checked} board(s). See the status for each source." if checked.isascii() and checked.isdecimal() else ""
@@ -126,7 +141,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                     self._error(404, "Job not found.")
                     return
                 self._send(200, views.job_detail(job, store.stage_history(job_id), token, store.get_preferences(),
-                                               store.job_sources(job_id), duplicate_suggestions(job, store.employer_jobs(job))))
+                                               store.job_sources(job_id), duplicate_suggestions(job, store.employer_jobs(job)),
+                                               get_fit(store, job_id)))
             else:
                 self._error(404, "Page not found.")
         except ValueError:
@@ -263,11 +279,19 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 raise ValueError("Enter an experience target from 0 to 30 years.") from error
             store.save_preferences(fields.get("roles", ""), fields.get("locations", ""), max_years)
             return "/settings?saved=1"
+        if path == "/fit-profile":
+            save_profile(store, fields.get("facts", ""), fields.get("model", ""))
+            return "/fit-profile?saved=1"
         match = JOB_PATH.fullmatch(path)
         if match and match[2]:
             job_id = int(match[1])
             if match[2] == "stage":
                 store.set_stage(job_id, fields.get("stage", ""), fields.get("note", ""))
+            elif match[2] == "fit":
+                queue_fit(store, job_id, force=fields.get("force") == "1")
+                self.server.fit_worker.wake()
+            elif match[2] == "fit-override":
+                set_override(store, job_id, fields.get("label", ""), fields.get("note", ""))
             else:
                 archived = fields.get("archived")
                 if archived not in {"0", "1"}:

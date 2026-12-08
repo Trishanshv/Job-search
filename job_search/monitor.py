@@ -20,9 +20,9 @@ class PushError(RuntimeError):
 
 
 @contextmanager
-def worker_lock(database):
+def worker_lock(database, purpose="monitor"):
     database = Path(database).resolve()
-    path = database.with_name(database.name + ".monitor.lock")
+    path = database.with_name(database.name + f".{purpose}.lock")
     with path.open("a+b") as handle:
         handle.seek(0)
         if os.name == "nt":

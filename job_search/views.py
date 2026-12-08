@@ -3,6 +3,7 @@ from html import escape
 from urllib.parse import urlencode
 
 from .discovery import PROVIDERS
+from .fit import FACT_FIELDS, MAX_DESCRIPTION, MAX_PROFILE, MODELS
 from .matching import assess, filter_jobs
 from .models import APPLICATION_STAGES, FIT_LABELS, JOB_TYPES, STAGES
 
@@ -53,7 +54,8 @@ def _options(mapping, selected):
                    for key, label in mapping.items())
 
 
-def workspace(jobs, token, preferences, searches, view="inbox", search="", notice="", job_type="all", fit="all", url=""):
+def workspace(jobs, token, preferences, searches, view="inbox", search="", notice="", job_type="all", fit="all",
+              url="", ranked=False):
     sections = {
         "inbox": [job for job in jobs if not job["archived"]],
         "shortlist": [job for job in jobs if not job["archived"] and job["stage"] in {"saved", "preparing"}],
@@ -62,7 +64,8 @@ def workspace(jobs, token, preferences, searches, view="inbox", search="", notic
     }
     tabs = []
     for name, label in VIEWS.items():
-        query = urlencode({"view": name, "q": search, "type": job_type, "fit": fit})
+        query = urlencode({"view": name, "q": search, "type": job_type, "fit": fit,
+                           "order": "fit" if ranked else "recent"})
         current = ' aria-current="page"' if name == view else ""
         tabs.append(f'<a href="/?{escape(query)}"{current}>{label} <span>{len(sections[name])}</span></a>')
     selected = filter_jobs(sections[view], preferences, search, job_type, fit)
@@ -81,6 +84,7 @@ def workspace(jobs, token, preferences, searches, view="inbox", search="", notic
     saved_list = f'<ul class="saved-list">{"".join(saved_links)}</ul>' if saved_links else ""
     type_options = _options({"all": "Any job type", **JOB_TYPES}, job_type)
     fit_options = _options({"all": "Any match status", **FIT_LABELS}, fit)
+    order_options = _options({"recent": "Recently seen", "fit": "Fit and profile evidence"}, "fit" if ranked else "recent")
     return layout("Workspace", f"""
 <div class="page-heading"><h1>Job workspace</h1></div>
 {message}
@@ -91,7 +95,8 @@ def workspace(jobs, token, preferences, searches, view="inbox", search="", notic
 <input id="search" name="q" type="search" placeholder="Title, company or location" value="{escape(search)}" maxlength="200">
 <button class="secondary">Search</button></div>
 <div class="filters"><label for="job-type">Job type</label><select id="job-type" name="type">{type_options}</select>
-<label for="fit-filter">Match status</label><select id="fit-filter" name="fit">{fit_options}</select></div></form>
+<label for="fit-filter">Match status</label><select id="fit-filter" name="fit">{fit_options}</select>
+<label for="job-order">Sort</label><select id="job-order" name="order">{order_options}</select></div></form>
 {rows}
 </section><aside class="tools" aria-label="Job intake">
 <section class="panel intake"><h2>Add a job</h2>
@@ -118,7 +123,7 @@ def _local_time(value):
     return f'<time datetime="{escape(value)}">{date.strftime("%d %b %Y, %H:%M IST")}</time>'
 
 
-def job_detail(job, history, token, preferences, observations, duplicates):
+def job_detail(job, history, token, preferences, observations, duplicates, analysis=None):
     job_id = job["id"]
     title, company, location = (escape(job[field]) for field in ("title", "company", "location"))
     posting = (f'<a class="button" href="{escape(job["url"])}" target="_blank" rel="noopener noreferrer">'
@@ -166,6 +171,7 @@ def job_detail(job, history, token, preferences, observations, duplicates):
 <p class="match-summary"><span class="stage fit-{fit.status}">{FIT_LABELS[fit.status]}</span> {escape(fit.reason)}</p>
 {observed}
 <div class="preserve description">{description}</div></section>
+{_fit_section(job, analysis, token)}
 <section class="panel intake"><h2>Application history</h2>{timeline}</section>
 {suggestions}</div><aside class="tools"><section class="panel intake"><h2>Application stage{archived_badge}</h2>
 <form method="post" action="/jobs/{job_id}/stage">{token_input}
@@ -182,6 +188,7 @@ def settings(preferences, token, saved=False):
     notice = '<p class="notice" role="status">Search preferences saved.</p>' if saved else ""
     return layout("Search preferences", f"""
 <div class="page-heading"><h1>Search preferences</h1></div>{notice}
+<p class="match-summary"><a href="/fit-profile">Edit profile facts and local model</a></p>
 <section class="panel intake narrow">
 <form method="post" action="/settings">{form_token(token)}
 <label>Target roles<input name="roles" maxlength="500" value="{escape(preferences["roles"])}" required></label>
@@ -190,6 +197,75 @@ def settings(preferences, token, saved=False):
  value="{preferences['max_years']}" required></label>
 <p class="help">The inbox uses these preferences for match labels. Use Review to see jobs with uncertain eligibility.</p>
 <button type="submit">Save preferences</button></form></section>""", "settings")
+
+
+def fit_profile(profile, token, saved=False):
+    notice = '<p class="notice" role="status">Local profile saved.</p>' if saved else ""
+    return layout("Local fit profile", f'''
+<a class="back" href="/settings">← Preferences</a>
+<div class="page-heading"><h1>Local fit profile</h1></div>{notice}
+<section class="panel intake narrow">
+<form method="post" action="/fit-profile">{form_token(token)}
+<label for="fit-model">Ollama model</label><select id="fit-model" name="model">
+{_options({name: name for name in MODELS}, profile["model"])}</select>
+<label for="fit-facts">Profile facts</label>
+<textarea id="fit-facts" name="facts" rows="13" maxlength="{MAX_PROFILE}">{escape(profile["facts"])}</textarea>
+<p class="help">Add facts you can verify, such as skills, projects, graduation year and experience.
+The analysis uses the Ollama service on this PC.</p>
+<button type="submit">Save local profile</button></form></section>''', "settings")
+
+
+def _fit_section(job, analysis, token):
+    job_id = job["id"]
+    details = analysis or {}
+    status = details.get("status")
+    report = details.get("report")
+    override = details.get("override") or {}
+    override_status = (f'<p>Your fit label <span class="stage">{FIT_LABELS[override["label"]]}</span></p>'
+                       if override.get("label") else "")
+    state = ""
+    if status in {"pending", "running"}:
+        state = (f'<p role="status">Analysis {"queued" if status == "pending" else "running"}.</p>'
+                 f'<a href="/jobs/{job_id}">Refresh analysis status</a>')
+    elif status == "failed":
+        state = f'<p class="notice" role="status">{escape(details["error"])}</p>'
+    evidence = ""
+    if report:
+        evidence = f'<p>Analyzed with <strong>{escape(details["model"])}</strong></p>'
+        if len(job["description"]) > MAX_DESCRIPTION:
+            evidence += '<p class="muted">Analysis used an excerpt of the job description.</p>'
+        facts = []
+        for field in FACT_FIELDS:
+            claim = report[field]
+            quote = f'<q>{escape(claim["evidence"])}</q>' if claim["evidence"] else ""
+            facts.append(f'<div><dt>{field.title()}</dt><dd>{escape(claim["value"])} {quote}</dd></div>')
+        evidence += f'<dl class="fit-facts">{"".join(facts)}</dl>'
+        for key, title in (("skills", "Skills in the posting"), ("gaps", "Requirements to verify"),
+                           ("matches", "Profile overlap")):
+            rows = []
+            for item in report[key]:
+                if key == "matches":
+                    rows.append(f'<li><strong>{escape(item["requirement"])}</strong><br>'
+                                f'Job <q>{escape(item["job_evidence"])}</q><br>'
+                                f'Profile <q>{escape(item["profile_evidence"])}</q></li>')
+                else:
+                    rows.append(f'<li>{escape(item["value"])} <q>{escape(item["evidence"])}</q></li>')
+            if rows:
+                evidence += f'<h3>{title}</h3><ul>{"".join(rows)}</ul>'
+    labels = _options({"": "No override", **FIT_LABELS}, override.get("label", ""))
+    token_input = form_token(token)
+    action = ""
+    if status not in {"pending", "running"}:
+        action = f'''<form method="post" action="/jobs/{job_id}/fit">{token_input}
+<button class="secondary">Analyze fit</button>
+{('<button class="secondary" name="force" value="1">Re-analyze without cache</button>' if report else '')}</form>'''
+    return f'''<section class="panel intake"><h2>Local fit analysis</h2>
+<p><a href="/fit-profile">Profile facts and model</a></p>{override_status}{state}{evidence}{action}
+<details><summary>Your fit label and notes</summary>
+<form method="post" action="/jobs/{job_id}/fit-override">{token_input}
+<label for="fit-label">Your label</label><select id="fit-label" name="label">{labels}</select>
+<label for="fit-note">Your note</label><textarea id="fit-note" name="note" maxlength="600" rows="2">{escape(override.get("note", ""))}</textarea>
+<button class="secondary">Save fit note</button></form></details></section>'''
 
 
 def source_registry(sources, token, notice=""):

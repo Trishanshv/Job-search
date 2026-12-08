@@ -2,6 +2,7 @@ from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
 from threading import Thread
+from time import monotonic, sleep
 from urllib.parse import urlencode
 
 import pytest
@@ -412,3 +413,69 @@ def test_monitor_pages_save_settings_and_invoke_on_demand_actions(dashboard, mon
     assert request(dashboard, "/monitor/run", {"csrf_token": token})[0] == 303
     assert request(dashboard, "/monitor/test", {"csrf_token": token})[0] == 303
     assert calls == [("run", True), ("test", "job-search-fixture-topic")]
+
+
+@pytest.fixture
+def fixture_ollama(monkeypatch):
+    analyzed = []
+
+    class Client:
+        def digest(self, model):
+            return "local-fixture-revision"
+
+        def analyze(self, model, job, facts):
+            analyzed.append((model, job["description"], facts))
+            return {
+                "eligibility": {"value": "unknown", "evidence": ""},
+                "experience": {"value": "unknown", "evidence": ""},
+                "location": {"value": "Pune, India", "evidence": "Pune, India"},
+                "deadline": {"value": "unknown", "evidence": ""},
+                "skills": [],
+                "gaps": [],
+                "matches": [{
+                    "requirement": "Python",
+                    "job_evidence": "Build Python APIs.",
+                    "profile_evidence": "Contributed Python tooling to a student project.",
+                }],
+            }
+
+    monkeypatch.setattr("job_search.fit_worker.OllamaClient", Client)
+    return analyzed
+
+
+def test_fit_dashboard_queues_background_analysis_and_saves_manual_override(fixture_ollama, dashboard):
+    store, _, _ = dashboard
+    token = form_token(dashboard)
+    assert request(dashboard, "/fit-profile")[0] == 200
+    facts = "Contributed Python tooling to a student project."
+    assert request(
+        dashboard, "/fit-profile",
+        {"csrf_token": token, "facts": facts, "model": "qwen3:4b"},
+    )[0] == 303
+    assert request(
+        dashboard, "/jobs",
+        {"csrf_token": token, "title": "Software Engineering Intern", "company": "Example Labs",
+         "location": "Pune, India", "description": "Build Python APIs.",
+         "url": "https://example.com/careers?jobId=123"},
+    )[0] == 303
+    job, = store.list_jobs()
+    detail = f"/jobs/{job['id']}"
+
+    assert request(dashboard, detail + "/fit", {"csrf_token": token})[0] == 303
+    deadline = monotonic() + 4
+    while True:
+        status, _, body = request(dashboard, detail)
+        assert status == 200
+        if facts in body:
+            break
+        assert monotonic() < deadline, "Fit results did not appear in the dashboard."
+        sleep(0.05)
+    assert fixture_ollama == [("qwen3:4b", "Build Python APIs.", facts)]
+    assert "Build Python APIs." in body
+
+    note = "Confirm continued enrollment with the employer"
+    assert request(
+        dashboard, detail + "/fit-override", {"csrf_token": token, "label": "review", "note": note},
+    )[0] == 303
+    assert note in request(dashboard, detail)[2]
+    assert request(dashboard, "/health")[0] == 200

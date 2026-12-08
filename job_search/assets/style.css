@@ -91,6 +91,9 @@ dt { font-size: .8rem; color: var(--muted); }
 dd { margin: 0; overflow-wrap: anywhere; }
 .preserve { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wrap { overflow-wrap: anywhere; }
+.fit-facts { margin-top: 12px; }
+.intake details { margin-top: 13px; }
+.intake q { overflow-wrap: anywhere; }
 .description { border-top: 1px solid var(--line); padding-top: 14px; }
 .timeline { margin: 0; padding-left: 24px; }
 .timeline li + li { margin-top: 11px; }

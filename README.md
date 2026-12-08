@@ -44,6 +44,16 @@ The task runs through `pythonw.exe` while Windows is awake, online and signed in
 
 Clear **Enable monitoring** in the dashboard to pause scans and phone alerts. For another workspace database, pass the same file as `-Database` to the installer and `--db` when launching the dashboard.
 
+## Run local fit analysis
+
+Start [Ollama for Windows](https://docs.ollama.com/windows) on this PC with cloud features disabled. The workspace uses the loopback endpoint `127.0.0.1:11434` and supports `qwen3:4b` or `llama3.2:3b`.
+
+1. Open **Preferences → Edit profile facts and local model**. Save concise, verifiable facts about your skills, projects and experience.
+2. Open a job and select **Analyze fit**. The report queues in the background while discovery and alerts continue.
+3. Refresh the job to see quoted evidence, profile overlap and requirements to check. Use **Your fit label and notes** to record your own decision. The **Fit and profile evidence** sort ranks analyzed jobs within the existing rule-based match groups.
+
+Reports are cached by posting, profile, model digest and report version. Changing the posting or profile hides the previous result until re-analysis. Use **Re-analyze without cache** to rerun a completed report. When Ollama is unavailable, the inbox and phone alerts still use the rule-based matcher.
+
 To back up the current workspace and open a restored copy:
 
 ```powershell

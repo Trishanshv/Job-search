@@ -6,12 +6,13 @@ import re
 import sqlite3
 
 from .discovery import STARTER_SOURCES, Scan, Source
+from .fit import DEFAULT_MODEL
 from .matching import assess
 from .models import FIT_LABELS, JOB_TYPES, Posting, STAGES, job_kind
 
 
 APP_ID = 0x4A534541
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
@@ -118,6 +119,38 @@ CREATE TABLE monitor_cycles (
     detail TEXT NOT NULL
 );
 """
+FIT_SCHEMA = """
+CREATE TABLE fit_profile (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    facts TEXT NOT NULL,
+    model TEXT NOT NULL
+);
+CREATE TABLE fit_requests (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+    generation TEXT NOT NULL,
+    input_key TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('pending', 'running', 'complete', 'failed')),
+    requested_at TEXT NOT NULL,
+    force INTEGER NOT NULL,
+    digest TEXT NOT NULL DEFAULT '',
+    error TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX fit_requests_by_status ON fit_requests(status, requested_at, job_id);
+CREATE TABLE fit_results (
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    input_key TEXT NOT NULL,
+    digest TEXT NOT NULL,
+    model TEXT NOT NULL,
+    report TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (job_id, input_key, digest)
+);
+CREATE TABLE fit_overrides (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+    label TEXT NOT NULL,
+    note TEXT NOT NULL
+);
+"""
 JOB_COLUMNS = """jobs.*, CASE (SELECT min(misses) FROM source_jobs WHERE job_id = jobs.id)
     WHEN 0 THEN 'open' WHEN 1 THEN 'possibly_closed' WHEN 2 THEN 'closed' ELSE 'unknown'
     END AS listing_state"""
@@ -162,13 +195,19 @@ class Store:
             if version == 2:
                 for statement in MONITOR_SCHEMA.strip().rstrip(";").split(";"):
                     db.execute(statement)
+                db.execute("PRAGMA user_version = 3")
+                version = 3
+            if version == 3:
+                for statement in FIT_SCHEMA.strip().rstrip(";").split(";"):
+                    db.execute(statement)
+                db.execute("INSERT INTO fit_profile VALUES (1, '', ?)", (DEFAULT_MODEL,))
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             db.executemany("INSERT OR IGNORE INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
 
     @staticmethod
     def _check_schema(db) -> None:
         version = db.execute("PRAGMA user_version").fetchone()[0]
-        if db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or version not in {1, 2, SCHEMA_VERSION}:
+        if db.execute("PRAGMA application_id").fetchone()[0] != APP_ID or not 1 <= version <= SCHEMA_VERSION:
             raise ValueError("This database does not match the Job Search schema.")
         for table, fields in (
             ("jobs", "id, identity, title, company, url, location, description, source, external_id, "
@@ -189,6 +228,11 @@ class Store:
             if not db.execute("SELECT topic, enabled, interval_minutes FROM monitor_settings WHERE id = 1").fetchone():
                 raise ValueError("This database is missing its monitoring settings.")
             for table in ("alert_baselines", "alert_outbox", "monitor_cycles"):
+                db.execute(f"SELECT * FROM {table} LIMIT 0")
+        if version >= 4:
+            if not db.execute("SELECT facts, model FROM fit_profile WHERE id = 1").fetchone():
+                raise ValueError("This database is missing its local fit profile.")
+            for table in ("fit_requests", "fit_results", "fit_overrides"):
                 db.execute(f"SELECT * FROM {table} LIMIT 0")
 
     def save_posting(self, posting: Posting) -> int:
