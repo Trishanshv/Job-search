@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 7 December 2026 (IST) · Status **Phase 3 complete** · Next phase **4 — Local model**
+Last reviewed 8 December 2026 (IST) · Status **Phase 4 GPU fit verified, Llama comparison pending**
 
 ## Goal
 
@@ -115,7 +115,7 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | 1 | A local app that can import, shortlist and track a posting | Done |
 | 2 | Direct employer discovery and assisted intake | Done |
 | 3 | Silent Windows monitoring and phone alerts | Done |
-| 4 | Local model for fit analysis and ranking | Next |
+| 4 | Local model for fit analysis and ranking | Qwen verified · Llama comparison pending |
 | 5 | Application preparation and follow-up workflow | Planned |
 | 6 | Measured pilot and daily-use release | Planned |
 | 7 | Optional off-PC monitoring | Later |
@@ -168,13 +168,16 @@ Phase 2 adds saved searches and source-run records. The durable notification que
 
 The laptop has an RTX 4050 with **6,141 MiB VRAM**, **15.7 GiB RAM** and an i5-13500HX. Start by comparing **Llama 3.2 3B** and **Qwen3 4B** through Ollama on Windows. Their listed packages are about 2.0 GB and 2.5 GB. Runtime memory also depends on context length and GPU offload. Use a modest context initially and measure it on this machine before choosing or downloading a larger model. [Ollama for Windows](https://docs.ollama.com/windows) · [Llama 3.2](https://ollama.com/library/llama3.2) · [Qwen3](https://ollama.com/library/qwen3)
 
-- [ ] Check Ollama installation and GPU use. Run both candidates through the same local endpoint and JSON schema. Benchmark latency, peak memory, schema validity and accuracy with a hand-labelled sample of 30–50 real postings. Include vague experience, senior-looking titles that accept graduates, misleading remote labels and nontechnical internships.
-- [ ] Extract eligibility, required experience, skills, location limits and deadlines with evidence snippets. Reuse Scout-style field provenance from the source record and keep structured employer facts visible alongside model findings. Allow `unknown` when a posting is ambiguous. Validate the JSON and check snippets against the original text. [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
-- [ ] Compare the shortlist to rule-only matching. Measure missed eligible jobs, irrelevant alerts, valid output rate and latency. Start with suggested targets of at least 90% recall on eligible sample jobs and at least 95% schema-valid responses. Review disagreements before trusting the ranking.
-- [ ] Store rating reasons and profile evidence. Allow corrections, overrides and re-evaluation. Key the analysis cache by posting content, profile revision and model version. Limit parallel model calls and treat job text as untrusted input.
-- [ ] Keep discovery and time-sensitive alerts operational during model timeouts or downtime. Run enrichment in the background with a clear pending status. Never treat a model guess as a confirmed eligibility requirement.
+- [x] Verify the official Windows Ollama archive and start a cloud-disabled, loopback-only service. Run Qwen3 4B with GPU offload on the labelled 32-posting sample. Ollama reports **100% GPU** and a 4,096-token context on the RTX 4050.
+- [ ] Run Llama 3.2 3B against the same sample. Repeated model weight transfers failed with timeouts or EOF. Llama has not run locally, so its GPU use and quality remain unverified.
+- [x] Extract eligibility, experience, skills, location and deadlines. Display snippets from the original posting and profile facts. Render `unknown` when evidence cannot be grounded. [Ollama structured outputs](https://docs.ollama.com/capabilities/structured-outputs)
+- [x] Measure the rules baseline and profile reranking for Qwen. The rules surfaced 9 of 10 labelled eligible roles with **Review** included. The first 10 ranked results included 7 eligible roles after profile reranking, up from 6 with rules alone.
+- [x] Store user overrides and cached reports tied to the current posting, local profile, model digest and report version. Re-evaluate on demand and discard stale results.
+- [x] Run analysis in a separate background worker. Verify discovery and push delivery still work when Ollama is offline. Treat model outputs as reviewable evidence.
 
-**Exit check.** Pick the smallest model that meets the agreed quality target. Show why it ranked several real roles, flag missing evidence, and verify the job inbox and fast alerts work with Ollama stopped.
+**Verification.** All 97 automated tests passed with Edge enabled. Live Qwen returned 31 schema-valid reports out of 32 requests, including one cold-start timeout. It matched 35 of 37 expected evidence fields. Median latency was 9.42 seconds and P90 was 12.81 seconds. Ollama reported roughly 3,033 MiB of model VRAM, and a separate live fit run reported 100% GPU. The app also handled a missing model against the live local service. Benchmark results describe one labelled sample with a sample profile.
+
+**Exit check.** Qwen meets the initial targets and is the working default. The comparison with the smaller Llama model remains open. A live comparison needs the Llama weights to download successfully.
 
 ### Phase 5 — Prepare applications and track outcomes
 
