@@ -431,6 +431,64 @@ def imports(token, *, mail_links=None, remote=None):
 </div>''', "sources")
 
 
+def pilot(summary, token, saved=False):
+    heading = '<div class="page-heading"><div><h1>Seven-day pilot</h1><a href="/monitor">← Monitor</a></div></div>'
+    if summary["state"] == "not_started":
+        return layout("Pilot", f"""{heading}
+<section class="panel"><p>Measure new matches, alert delivery and time spent on applications over the next seven days.</p>
+<form method="post" action="/pilot/start">{form_token(token)}<button>Start pilot</button></form></section>""", "monitor")
+
+    running = summary["state"] == "running"
+    status = "Collecting results" if running else "Observation window ended"
+    notice = '<p class="notice" role="status">Observation saved.</p>' if saved else ""
+    no_samples = "Awaiting samples" if running else "No samples recorded"
+    latency = summary["latency_median_seconds"]
+    if latency is None:
+        latency = "Awaiting deliveries" if running else "No deliveries recorded"
+    else:
+        latency = f"{latency:g} seconds"
+    effort = []
+    for kind, label in (("manual", "Manual workflow"), ("app", "Job Search workflow")):
+        value = summary[f"{kind}_median_minutes"]
+        measure = f"{value:g} minutes · {summary[f'{kind}_samples']} samples" if value is not None else no_samples
+        effort.append(f"<dt>{label} median</dt><dd>{measure}</dd>")
+    found, missed = summary["coverage_found"], summary["coverage_missed"]
+    coverage = f"{found} found · {missed} missed" if found or missed else no_samples
+    rows = "".join(f"""<tr><th scope="row">{escape(row['company'])} · {escape(row['provider'])}</th>
+<td>{row['relevant']} of {row['discovered']}</td><td>{row['complete']}</td><td>{row['partial']}</td>
+<td>{row['failed']}</td></tr>""" for row in summary["sources"])
+    forms = ""
+    if running:
+        hidden = form_token(token)
+        forms = f"""
+<section class="panel"><h2>Log an observation</h2>
+<p>Time comparable searches from the first search to an application ready for your review.
+For coverage, check one newly posted eligible job at a time against the inbox after its board has had time to scan.</p>
+<form method="post" action="/pilot/sample">{hidden}
+<label>Workflow <select name="kind"><option value="manual">Manual</option><option value="app">Job Search</option></select></label>
+<label>Minutes <input name="minutes" type="number" min="0.1" max="1440" step="0.1" required></label>
+<button>Log time</button></form>
+<form method="post" action="/pilot/sample">{hidden}<input type="hidden" name="kind" value="coverage">
+<label>Coverage <select name="result"><option value="found">Found in inbox</option><option value="missed">Missed</option></select></label>
+<button>Log coverage</button></form>
+<form method="post" action="/pilot/sample">{hidden}<input type="hidden" name="kind" value="duplicate">
+<input type="hidden" name="result" value="observed"><button class="secondary">Report duplicate push</button></form>
+</section>"""
+    return layout("Pilot", f"""{heading}{notice}
+<section class="panel"><h2>{status}</h2>
+<p>{_local_time(summary['start'])} to {_local_time(summary['end'])}</p>
+<dl><dt>Alerts accepted by ntfy for new leads</dt><dd>{summary['sent']}</dd>
+<dt>Median discovery-to-acceptance time</dt><dd>{latency}</dd>
+<dt>Duplicate pushes reported</dt><dd>{summary['duplicate_reports']}</dd>
+<dt>Manually checked eligible postings</dt><dd>{coverage}</dd>{''.join(effort)}</dl></section>
+{forms}
+<section class="panel"><h2>Board results</h2>
+<p>New postings count once, for the source that first discovered them. Matches use the alert rules in effect when discovered.</p>
+<div class="table-wrap"><table><thead><tr><th scope="col">Source</th><th scope="col">New matches / leads</th>
+<th scope="col">Complete scans</th><th scope="col">Partial scans</th><th scope="col">Failed scans</th></tr></thead>
+<tbody>{rows}</tbody></table></div></section>""", "monitor")
+
+
 def monitoring(settings, cycles, alerts, token, notice=""):
     token_input = form_token(token)
     status = "Active" if settings["enabled"] else "Paused"
@@ -464,4 +522,5 @@ allow notifications, and subscribe to this topic on ntfy.sh before sending a tes
 <button type="submit">Save monitor settings</button></form></section>
 <section class="panel intake"><form method="post" action="/monitor/run">{token_input}<button>Check boards now</button></form>
 <form method="post" action="/monitor/test">{token_input}<button class="secondary">Send test notification</button></form>
+<a href="/pilot">Seven-day pilot</a>
 </section></aside></div>''', "monitor")

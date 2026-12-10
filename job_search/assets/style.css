@@ -97,6 +97,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .cv-text { max-height: 25rem; overflow: auto; background: #eff4f5; border-radius: 8px; padding: 10px; }
 .intake details { margin-top: 13px; }
 .intake q { overflow-wrap: anywhere; }
+.table-wrap { overflow-x: auto; }
+.table-wrap table { width: 100%; border-collapse: collapse; text-align: left; }
+.table-wrap th, .table-wrap td { padding: .55rem; border-bottom: 1px solid var(--line, #dee7e9); }
 .description { border-top: 1px solid var(--line); padding-top: 14px; }
 .timeline { margin: 0; padding-left: 24px; }
 .timeline li + li { margin-top: 11px; }

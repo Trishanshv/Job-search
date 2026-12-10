@@ -20,6 +20,7 @@ from .greenhouse import SourceError, fetch_board
 from .matching import assess, duplicate_suggestions
 from .models import FIT_LABELS, JOB_TYPES, Posting
 from .monitor import PushError, publish_test, run_cycle, scan_sources, worker_lock
+from .pilot import log_sample, pilot_summary, start_pilot
 
 
 MAX_FORM_SIZE = 1_250_000
@@ -133,6 +134,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(200, views.cv_profile(get_cv(store), token, "saved" in query))
             elif address.path == "/actions":
                 self._send(200, views.application_actions(upcoming(store)))
+            elif address.path == "/pilot":
+                self._send(200, views.pilot(pilot_summary(store), token, "saved" in query))
             elif address.path == "/sources":
                 checked = query.get("checked", [""])[0]
                 notice = f"Checked {checked} board(s). See the status for each source." if checked.isascii() and checked.isdecimal() else ""
@@ -238,6 +241,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
         if path == "/cv":
             save_cv(store, fields.get("original", ""))
             return "/cv?saved=1"
+        if path == "/pilot/start":
+            start_pilot(store)
+            return "/pilot"
+        if path == "/pilot/sample":
+            log_sample(store, fields.get("kind", ""), fields.get("result", ""), fields.get("minutes") or None)
+            return "/pilot?saved=1"
         if draft := DRAFT_ACTION.fullmatch(path):
             job_id, draft_id = int(draft[1]), int(draft[2])
             review_draft(store, job_id, draft_id)

@@ -12,7 +12,7 @@ from .models import FIT_LABELS, JOB_TYPES, Posting, STAGES, job_kind
 
 
 APP_ID = 0x4A534541
-SCHEMA_VERSION = 5
+SCHEMA_VERSION = 6
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
@@ -181,6 +181,28 @@ CREATE TABLE application_followups (
 );
 CREATE INDEX application_followups_by_job ON application_followups(job_id, due, id);
 """
+PILOT_SCHEMA = """
+CREATE TABLE pilot_window (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    start_at TEXT NOT NULL,
+    end_at TEXT NOT NULL
+);
+CREATE TABLE pilot_observations (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+    source_id INTEGER NOT NULL REFERENCES sources(id),
+    seen_at TEXT NOT NULL,
+    relevant INTEGER NOT NULL CHECK (relevant IN (0, 1))
+);
+CREATE INDEX pilot_observations_by_source ON pilot_observations(source_id, seen_at);
+CREATE INDEX source_runs_by_time ON source_runs(checked_at, source_id);
+CREATE TABLE pilot_samples (
+    id INTEGER PRIMARY KEY,
+    kind TEXT NOT NULL CHECK (kind IN ('manual', 'app', 'coverage', 'duplicate')),
+    result TEXT NOT NULL,
+    minutes REAL,
+    logged_at TEXT NOT NULL
+);
+"""
 JOB_COLUMNS = """jobs.*, CASE (SELECT min(misses) FROM source_jobs WHERE job_id = jobs.id)
     WHEN 0 THEN 'open' WHEN 1 THEN 'possibly_closed' WHEN 2 THEN 'closed' ELSE 'unknown'
     END AS listing_state"""
@@ -236,6 +258,11 @@ class Store:
             if version == 4:
                 for statement in APPLICATION_SCHEMA.strip().rstrip(";").split(";"):
                     db.execute(statement)
+                db.execute("PRAGMA user_version = 5")
+                version = 5
+            if version == 5:
+                for statement in PILOT_SCHEMA.strip().rstrip(";").split(";"):
+                    db.execute(statement)
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             db.executemany("INSERT OR IGNORE INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
 
@@ -271,6 +298,9 @@ class Store:
                 db.execute(f"SELECT * FROM {table} LIMIT 0")
         if version >= 5:
             for table in ("cv_revisions", "application_drafts", "application_exports", "application_followups"):
+                db.execute(f"SELECT * FROM {table} LIMIT 0")
+        if version >= 6:
+            for table in ("pilot_window", "pilot_observations", "pilot_samples"):
                 db.execute(f"SELECT * FROM {table} LIMIT 0")
 
     def save_posting(self, posting: Posting) -> int:
@@ -385,13 +415,14 @@ class Store:
         batch = [replace(posting, source=source.key, company=source.company).validated() for posting in scan.postings]
         complete = (scan.complete and bool(batch) and all(posting.external_id.strip() for posting in batch)
                     and len({posting.external_id for posting in batch}) == len(batch))
-        now = timestamp()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
+            now = timestamp()
             watching = db.execute("SELECT 1 FROM monitor_settings WHERE id = 1 AND enabled = 1 AND topic != ''").fetchone()
             baselined = watching and db.execute("SELECT 1 FROM alert_baselines WHERE source_id = ?", (source_id,)).fetchone()
+            pilot = db.execute("SELECT 1 FROM pilot_window WHERE start_at <= ? AND ? < end_at", (now, now)).fetchone()
             previous_max = db.execute("SELECT coalesce(max(id), 0) FROM jobs").fetchone()[0]
-            preferences = db.execute("SELECT * FROM preferences WHERE id = 1").fetchone() if baselined else None
+            preferences = db.execute("SELECT * FROM preferences WHERE id = 1").fetchone() if baselined or pilot else None
             run_id = db.execute(
                 """INSERT INTO source_runs(source_id, status, count, message, checked_at)
                    VALUES (?, ?, ?, ?, ?) RETURNING id""",
@@ -410,8 +441,12 @@ class Store:
                 )
                 db.execute("INSERT OR IGNORE INTO seen VALUES (?)", (job_id,))
                 if preferences is not None and job_id > previous_max:
-                    job = dict(db.execute(f"SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,)).fetchone())
-                    if job["url"] and assess(job, preferences).status == "match":
+                    job = dict(db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone())
+                    relevant = bool(job["url"]) and assess(job, preferences).status == "match"
+                    if pilot:
+                        db.execute("INSERT OR IGNORE INTO pilot_observations VALUES (?, ?, ?, ?)",
+                                   (job_id, source_id, now, int(relevant)))
+                    if baselined and relevant:
                         db.execute("""INSERT OR IGNORE INTO alert_outbox(job_id, status, created_at, next_at)
                                       VALUES (?, 'pending', ?, ?)""", (job_id, now, now))
             for external_id in scan.unlisted_ids:

@@ -1,4 +1,5 @@
 import argparse
+import json
 import logging
 from logging.handlers import RotatingFileHandler
 import os
@@ -9,6 +10,7 @@ import webbrowser
 
 from .db import Store
 from .monitor import PushError, publish_test, run_cycle
+from .pilot import pilot_summary, start_pilot
 from .web import create_server
 
 
@@ -30,6 +32,8 @@ def main():
     restore.add_argument("snapshot", type=Path)
     commands.add_parser("monitor", help="Run one due monitoring cycle")
     commands.add_parser("monitor-test", help="Send a test notification to the configured phone topic")
+    commands.add_parser("pilot-start", help="Start the seven-day pilot once")
+    commands.add_parser("pilot-status", help="Print the current pilot report")
     configuration = commands.add_parser("monitor-configure", help="Configure the monitoring worker")
     mode = configuration.add_mutually_exclusive_group()
     mode.add_argument("--enable", action="store_true")
@@ -47,6 +51,10 @@ def main():
         elif args.command == "backup":
             store.backup(args.destination)
             print(f"Saved backup to {args.destination}")
+        elif args.command in {"pilot-start", "pilot-status"}:
+            store.initialize()
+            report = start_pilot(store) if args.command == "pilot-start" else pilot_summary(store)
+            print(json.dumps(report, indent=2))
         elif args.command == "monitor":
             store.path.parent.mkdir(parents=True, exist_ok=True)
             handler = RotatingFileHandler(store.path.with_name("monitor.log"), maxBytes=300_000,

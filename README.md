@@ -2,7 +2,7 @@
 
 A local Windows workspace for finding software, AI/ML and data internships and entry-level jobs in India, including remote roles open to applicants in India.
 
-**Project status** · Six employer-board providers, saved searches, assisted imports, and a windowless Windows worker with ntfy alerts are implemented.
+**Project status** · Six employer-board providers, saved searches, quiet ntfy alerts, local fit analysis, and application preparation are available. The seven-day pilot measures lead coverage, delivery and effort.
 
 ## Run the local workspace
 
@@ -39,10 +39,13 @@ SmartRecruiters, Personio and Workable sit alongside Greenhouse, Lever and Ashby
    ```
 
 3. Enable monitoring on the **Monitor** page, then select **Send test notification**. The test opens a saved employer posting when one is available. Use the activity and alert records to diagnose failures.
+4. For Windows desktop alerts, open your topic on the [ntfy web app](https://ntfy.sh/) in Chrome and allow desktop notifications in ntfy, Chrome and Windows. Use the same topic as the phone.
 
 The task runs through `pythonw.exe` while Windows is awake, online and signed in. It wakes the worker every minute to check which sources are due. Most sources default to five minutes. SmartRecruiters uses at least 15 minutes. Failures back off. The first usable scan per source establishes a quiet baseline. Later matching jobs are queued for delivery, with retries for up to 48 hours. A connection failure after ntfy accepted a request can lead to a repeat notification.
 
 Clear **Enable monitoring** in the dashboard to pause scans and phone alerts. For another workspace database, pass the same file as `-Database` to the installer and `--db` when launching the dashboard.
+
+Rerun the installer after moving the repository or changing Python installations. It updates the existing task. To remove the background task, run `Unregister-ScheduledTask -TaskName 'Job Search Quiet Monitor' -Confirm:$false` in PowerShell. Your workspace remains in its local database.
 
 ## Run local fit analysis
 
@@ -62,7 +65,7 @@ python -m job_search --db .\job-search-restored.sqlite3 restore .\job-search-bac
 python -m job_search --db .\job-search-restored.sqlite3 serve --open
 ```
 
-Backup and restore expect a new destination file. Stop the first server before starting another on the same port.
+Backup and restore expect a new destination file. The snapshot contains your profile, application history and notification settings. Keep it private. Before using a restored copy for an isolated check, pause its monitor settings with `python -m job_search --db .\job-search-restored.sqlite3 monitor-configure --pause`. Stop the first server before starting another on the same port.
 
 ## Prepare an application
 
@@ -70,6 +73,14 @@ Backup and restore expect a new destination file. Stop the first server before s
 2. Open a job and choose **Prepare draft**. Review the selected CV text alongside your original. The draft includes a fit brief, answer prompts, recruiter outreach and interview preparation. Run **Analyze fit** first if you want a current Ollama report included.
 3. Mark the draft reviewed and download the application Markdown or selected CV text. Use the exports as editable working documents before submitting.
 4. Set the application stage and add a dated follow-up. Open **Actions** to see deadlines and outstanding follow-ups. Each draft and export retains its CV revision and posting details.
+
+## Measure the seven-day pilot
+
+Open **Monitor → Seven-day pilot** to see the current report. On a new workspace, choose **Start pilot** once, or run `python -m job_search pilot-start`. `python -m job_search pilot-status` prints the report as JSON.
+
+The report credits a new posting to the first board that discovers it. It counts rule matches and measures discovery-to-acceptance time for new postings acknowledged by ntfy. Phone or desktop receipt and duplicate notifications can be checked on the devices. Delivery latency starts at local discovery, so it excludes the time between employer publication and discovery.
+
+During the pilot, log comparable manual and Job Search sessions from the start of a search through preparing one application for review. For a coverage check, find a newly posted eligible job independently and record whether the inbox found it after the source had time to scan. Report each duplicate push you receive. The dashboard shows the sample counts beside the medians, and records are local to the workspace.
 
 ## What the app does
 

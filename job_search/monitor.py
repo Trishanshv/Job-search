@@ -106,7 +106,7 @@ def deliver_pending(store, now=None):
             retry_at = (now + timedelta(minutes=minutes)).isoformat(timespec="seconds")
             store.update_alert(job_id, "pending", retry_at, "Push failed. Another attempt is scheduled.")
             break
-        store.update_alert(job_id, "sent", due, message_id=identifier)
+        store.update_alert(job_id, "sent", timestamp(), message_id=identifier)
         sent += 1
     return sent
 

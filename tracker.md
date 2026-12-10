@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 10 December 2026 (IST) · Status **Phase 5 application workflow verified**
+Last reviewed 10 December 2026 (IST) · Status **Phase 6 seven-day pilot running**
 
 ## Goal
 
@@ -117,7 +117,7 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | 3 | Silent Windows monitoring and phone alerts | Done |
 | 4 | Local model for fit analysis and ranking | Qwen verified · Llama comparison pending |
 | 5 | Application preparation and follow-up workflow | Core exit check passed |
-| 6 | Measured pilot and daily-use release | Planned |
+| 6 | Measured pilot and daily-use release | Pilot running through 17 December 2026 (IST) |
 | 7 | Optional off-PC monitoring | Later |
 
 ### Phase 0 — Stop the prototype
@@ -190,10 +190,18 @@ The laptop has an RTX 4050 with **6,141 MiB VRAM**, **15.7 GiB RAM** and an i5-1
 
 ### Phase 6 — Pilot and release
 
+- [x] Start the pilot in the live workspace. Add measurement tools to the dashboard and CLI. Verify time boundaries, source attribution, delivery acknowledgment, sample entry and mobile layout.
 - [ ] Run a seven-day pilot. Track unique relevant leads per source, duplicate pushes, first-seen-to-alert time, missed eligible postings in a reviewed sample and time spent finding and preparing an application.
 - [ ] Compare the pilot against the prototype's direct-feed coverage and the existing manual workflow. Keep sources and AI steps that save measurable effort or improve coverage.
-- [ ] Verify the installation and update path, quiet operation on Windows, recovery after a reboot, backup/restore and pause/uninstall controls. Document setup for the model, phone and any account-based sources.
+- [x] Verify repeat installation, quiet task execution, post-reboot operation, backup and restore, and pause and uninstall controls. Document model setup and phone and desktop subscriptions.
+- [ ] Observe recovery after a real sleep/resume interval and review the live alert and effort samples.
 - [ ] Ship once the core workflow works from an empty profile to application tracking and the pilot meets the agreed alert and effort targets.
+
+**Observation window.** 10 December 2026 at 2:20 pm through 17 December 2026 at 2:20 pm IST. The live monitor supplies board results and delivery acknowledgments. Device duplicates, independently checked coverage and workflow time come from manual samples in **Monitor → Seven-day pilot**.
+
+**Prototype comparison.** The old configuration included 21 employer boards and three other feeds. The new configuration has 13 employer boards, including nine shared with the prototype and four new boards. The prototype's last recorded run had errors on all 24 entries. The new monitor showed 11 complete and two partial latest scans at pilot setup. Lead yield still needs a review across comparable observation windows.
+
+**Windows verification.** Two installs under the same test task name produced one action targeting `pythonw.exe`. The paused test task ran successfully and was then removed. The existing production task resumed after the last Windows reboot. A snapshot restored into a separate file with SQLite integrity and foreign-key checks passing, preserving 503 saved listings and 2,507 scan runs at the time of backup.
 
 **Exit check.** Daily use takes one dashboard and one phone channel. Setup can be repeated on the same machine without duplicate tasks, loss of history or visible console windows.
 
