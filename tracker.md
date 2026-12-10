@@ -1,6 +1,6 @@
 # Job search workspace build tracker
 
-Last reviewed 8 December 2026 (IST) · Status **Phase 4 GPU fit verified, Llama comparison pending**
+Last reviewed 10 December 2026 (IST) · Status **Phase 5 application workflow verified**
 
 ## Goal
 
@@ -116,7 +116,7 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | 2 | Direct employer discovery and assisted intake | Done |
 | 3 | Silent Windows monitoring and phone alerts | Done |
 | 4 | Local model for fit analysis and ranking | Qwen verified · Llama comparison pending |
-| 5 | Application preparation and follow-up workflow | Planned |
+| 5 | Application preparation and follow-up workflow | Core exit check passed |
 | 6 | Measured pilot and daily-use release | Planned |
 | 7 | Optional off-PC monitoring | Later |
 
@@ -181,12 +181,12 @@ The laptop has an RTX 4050 with **6,141 MiB VRAM**, **15.7 GiB RAM** and an i5-1
 
 ### Phase 5 — Prepare applications and track outcomes
 
-- [ ] Create a local profile of verified CV facts, projects, skills and examples. Attach generated claims to profile facts and show changes side by side before export.
-- [ ] Add a fit brief, tailored CV export, application answers, recruiter message drafts and interview questions tied to the actual posting. Generate only after the user requests a draft. The user reviews materials, submits applications and sends messages.
-- [ ] Track **Saved → Preparing → Applied → Assessment → Interview → Offer / Rejected / Withdrawn**. Add a deadline view, follow-up dates, notes and outcome history. Keep each draft and export tied to the posting and CV revision.
+- [x] Create a local profile of verified CV facts, projects, skills and examples. Attach generated claims to profile facts and show changes side by side before export.
+- [x] Add a fit brief, tailored CV export, application answers, recruiter message drafts and interview questions tied to the actual posting. Generate only after the user requests a draft. The user reviews materials, submits applications and sends messages.
+- [x] Track **Saved → Preparing → Applied → Assessment → Interview → Offer / Rejected / Withdrawn**. Add a deadline view, follow-up dates, notes and outcome history. Keep each draft and export tied to the posting and CV revision.
 - [ ] Optionally match application emails to open records and suggest stage changes. Review uncertain matches before changing the timeline. Keep this mailbox workflow separate from saved-search intake.
 
-**Exit check.** Shortlist a real job, generate and review its CV and answers, export them, record an application manually and add a follow-up. Verify the draft introduces no unsupported experience and preserves the original CV.
+**Exit check passed.** On a live Hevo Data internship posting, a test profile used the local Qwen fit report to prepare and review an application draft, export Markdown and CV text, record Applied manually and add a follow-up in a temporary workspace. Tests verify exact CV evidence, preservation of the original, draft history and reviewed-only export.
 
 ### Phase 6 — Pilot and release
 

@@ -1,0 +1,176 @@
+from datetime import date, timedelta
+
+import pytest
+
+from job_search.applications import (
+    add_followup,
+    complete_followup,
+    create_draft,
+    export_draft,
+    get_cv,
+    get_draft,
+    review_draft,
+    save_cv,
+    upcoming,
+)
+from job_search.db import Store
+from job_search.models import Posting
+
+
+ORIGINAL = (
+    "Example Applicant\n"
+    "Built Python APIs for a student project.\n"
+    "Wrote unit tests for Python tooling.\n"
+    "Organized a photography club outing."
+)
+
+
+@pytest.fixture
+def application_workspace(tmp_path):
+    store = Store(tmp_path / "workspace.sqlite3")
+    store.initialize()
+    job_id = store.save_posting(Posting(
+        title="Python Software Engineer Intern",
+        company="Example Labs",
+        url="https://example.com/careers?jobId=15",
+        location="Pune, India",
+        description="Build Python APIs. Experience operating production Kubernetes is desirable.",
+        job_type="internship",
+        deadline=(date.today() + timedelta(days=5)).isoformat(),
+    ))
+    return store, job_id
+
+
+def test_draft_keeps_original_snapshot_and_selects_only_exact_cv_lines(application_workspace):
+    store, job_id = application_workspace
+    assert get_cv(store) is None
+    cv_id = save_cv(store, ORIGINAL)
+    draft_id = create_draft(store, job_id)
+    draft = get_draft(store, job_id, draft_id)
+
+    assert draft["id"] == draft_id
+    assert draft["job_id"] == job_id
+    assert draft["cv_revision"] == cv_id
+    assert draft["original"] == ORIGINAL
+    assert "Built Python APIs for a student project." in draft["selected"]
+    assert all(line in ORIGINAL.splitlines() for line in draft["selected"])
+    assert "production Kubernetes" not in "\n".join(draft["selected"])
+    assert draft["fit"] and draft["answers"] and draft["recruiter"] and draft["interview"]
+    assert not draft["reviewed_at"]
+    assert get_cv(store)["original"] == ORIGINAL
+    assert store.get_job(job_id)["stage"] == "new"
+
+
+def test_draft_excludes_negative_cv_section_and_retains_affirmative_heading(application_workspace):
+    store, job_id = application_workspace
+    cv = "Applicant\nNo professional experience with:\nKubernetes in production\nProjects:\nBuilt a Python API"
+    save_cv(store, cv)
+    draft = get_draft(store, job_id, create_draft(store, job_id))
+
+    assert "Kubernetes in production" not in draft["selected"]
+    assert "Projects:" in draft["selected"]
+    assert "Built a Python API" in draft["selected"]
+    assert draft["original"] == cv
+
+
+def test_review_required_and_export_reopens_old_cv_revision_after_profile_changes(application_workspace):
+    store, job_id = application_workspace
+    first_cv = save_cv(store, ORIGINAL)
+    first_draft = create_draft(store, job_id)
+    with pytest.raises(ValueError):
+        export_draft(store, job_id, first_draft)
+
+    review_draft(store, job_id, first_draft)
+    exported = export_draft(store, job_id, first_draft)
+    assert "Built Python APIs for a student project." in exported
+    assert get_draft(store, job_id, first_draft)["reviewed_at"]
+
+    current = "Example Applicant\nAutomated a different Python classroom exercise."
+    second_cv = save_cv(store, current)
+    assert second_cv != first_cv
+    second_draft = create_draft(store, job_id)
+    assert second_draft != first_draft
+    assert get_draft(store, job_id, second_draft)["cv_revision"] == second_cv
+    assert get_draft(store, job_id, second_draft)["original"] == current
+    assert not get_draft(store, job_id, second_draft)["reviewed_at"]
+
+    stored = store.get_job(job_id)
+    refreshed = Posting(
+        title="Reposted Backend Internship", company=stored["company"], url=stored["url"],
+        location=stored["location"], description=stored["description"],
+    )
+    assert store.save_posting(refreshed) == job_id
+
+    reopened = Store(store.path)
+    reopened.initialize()
+    assert get_cv(reopened)["original"] == current
+    assert get_draft(reopened, job_id, first_draft)["original"] == ORIGINAL
+    assert export_draft(reopened, job_id, first_draft) == exported
+    assert "different Python classroom" not in exported
+    with pytest.raises(ValueError):
+        export_draft(reopened, job_id, second_draft)
+
+
+def test_review_and_export_cannot_cross_job_boundaries(application_workspace):
+    store, job_id = application_workspace
+    save_cv(store, ORIGINAL)
+    draft_id = create_draft(store, job_id)
+    other_id = store.save_posting(Posting(
+        "Backend Intern", "Another Company", "https://example.com/careers?jobId=16",
+        location="Pune, India",
+    ))
+
+    assert get_draft(store, other_id, draft_id) is None
+    with pytest.raises(LookupError):
+        review_draft(store, other_id, draft_id)
+    with pytest.raises(LookupError):
+        export_draft(store, other_id, draft_id)
+    assert not get_draft(store, job_id, draft_id)["reviewed_at"]
+
+
+def test_followup_and_deadline_persist_without_changing_application_history(application_workspace):
+    store, job_id = application_workspace
+    store.set_stage(job_id, "saved", "Added to shortlist")
+    store.set_stage(job_id, "applied", "Submitted on company site")
+    due = (date.today() + timedelta(days=2)).isoformat()
+    note = "Follow up about the application"
+    followup_id = add_followup(store, job_id, due, note)
+    actionable_deadline = (date.today() + timedelta(days=3)).isoformat()
+    other_id = store.save_posting(Posting(
+        "Backend Intern", "Another Company", "https://example.com/careers?jobId=16",
+        location="Pune, India", deadline=actionable_deadline,
+    ))
+    store.set_stage(other_id, "saved")
+    with pytest.raises(LookupError):
+        complete_followup(store, other_id, followup_id)
+
+    reopened = Store(store.path)
+    reopened.initialize()
+    actions = upcoming(reopened)
+    assert [(action["kind"], action["due"], action["job_id"]) for action in actions] == [
+        ("followup", due, job_id),
+        ("deadline", actionable_deadline, other_id),
+    ]
+    assert next(action for action in actions if action["kind"] == "followup")["note"] == note
+
+    complete_followup(reopened, job_id, followup_id)
+    assert not any(action["job_id"] == job_id and action["due"] == due for action in upcoming(reopened))
+    assert any(action["job_id"] == other_id and action["due"] == actionable_deadline for action in upcoming(reopened))
+    assert reopened.get_job(job_id)["stage"] == "applied"
+    assert [event["note"] for event in reopened.stage_history(job_id)] == [
+        "Added to shortlist", "Submitted on company site",
+    ]
+
+
+def test_upcoming_keeps_overdue_open_followups_in_chronological_order(application_workspace):
+    store, job_id = application_workspace
+    store.set_stage(job_id, "saved")
+    later = (date.today() + timedelta(days=1)).isoformat()
+    overdue = (date.today() - timedelta(days=2)).isoformat()
+    add_followup(store, job_id, later, "Follow up tomorrow")
+    add_followup(store, job_id, overdue, "Overdue action")
+
+    actions = upcoming(store)
+    assert [action["due"] for action in actions] == [overdue, later, store.get_job(job_id)["deadline"]]
+    assert actions[0]["kind"] == "followup"
+    assert actions[0]["note"] == "Overdue action"

@@ -10,6 +10,8 @@ import sqlite3
 from urllib.parse import parse_qs, urlencode, urlsplit
 
 from . import views
+from .applications import (add_followup, complete_followup, create_draft, export_draft, get_cv, get_draft,
+                           list_drafts, list_followups, review_draft, save_cv, upcoming)
 from .coverage import board_alert_links, import_jsonld, jobops_rows, remote_preview
 from .db import Store
 from .discovery import Scan, Source, fetch_source
@@ -21,7 +23,9 @@ from .monitor import PushError, publish_test, run_cycle, scan_sources, worker_lo
 
 
 MAX_FORM_SIZE = 1_250_000
-JOB_PATH = re.compile(r"/jobs/([1-9][0-9]{0,17})(?:/(stage|archive|fit|fit-override))?")
+JOB_PATH = re.compile(r"/jobs/([1-9][0-9]{0,17})(?:/(stage|archive|fit|fit-override|draft|followups))?")
+DRAFT_ACTION = re.compile(r"/jobs/([1-9][0-9]{0,17})/drafts/([1-9][0-9]{0,17})/(review|export)")
+FOLLOWUP_ACTION = re.compile(r"/jobs/([1-9][0-9]{0,17})/followups/([1-9][0-9]{0,17})/complete")
 SOURCE_SCAN_PATH = re.compile(r"/sources/([1-9][0-9]{0,17})/scan")
 SEARCH_DELETE_PATH = re.compile(r"/searches/([1-9][0-9]{0,17})/delete")
 CSS = Path(__file__).with_name("assets") / "style.css"
@@ -53,7 +57,7 @@ class DashboardHandler(BaseHTTPRequestHandler):
         # The inbox search and pasted job details stay out of the request log.
         return
 
-    def _send(self, status, body=b"", *, media="text/html; charset=utf-8", location=None):
+    def _send(self, status, body=b"", *, media="text/html; charset=utf-8", location=None, download=None):
         if isinstance(body, str):
             body = body.encode("utf-8")
         self.send_response(status)
@@ -67,6 +71,8 @@ class DashboardHandler(BaseHTTPRequestHandler):
                          "base-uri 'none'; frame-ancestors 'none'")
         if location is not None:
             self.send_header("Location", location)
+        if download:
+            self.send_header("Content-Disposition", f'attachment; filename="{download}"')
         self.end_headers()
         self.wfile.write(body)
 
@@ -123,6 +129,10 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._send(200, views.settings(store.get_preferences(), token, "saved" in query))
             elif address.path == "/fit-profile":
                 self._send(200, views.fit_profile(get_profile(store), token, "saved" in query))
+            elif address.path == "/cv":
+                self._send(200, views.cv_profile(get_cv(store), token, "saved" in query))
+            elif address.path == "/actions":
+                self._send(200, views.application_actions(upcoming(store)))
             elif address.path == "/sources":
                 checked = query.get("checked", [""])[0]
                 notice = f"Checked {checked} board(s). See the status for each source." if checked.isascii() and checked.isdecimal() else ""
@@ -140,9 +150,16 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 if job is None:
                     self._error(404, "Job not found.")
                     return
+                draft = query.get("draft", [""])[0]
+                draft_id = int(draft) if draft.isascii() and draft.isdecimal() and len(draft) <= 18 else None
+                current_draft = get_draft(store, job_id, draft_id)
+                if draft_id is not None and current_draft is None:
+                    self._error(404, "Application draft not found.")
+                    return
                 self._send(200, views.job_detail(job, store.stage_history(job_id), token, store.get_preferences(),
                                                store.job_sources(job_id), duplicate_suggestions(job, store.employer_jobs(job)),
-                                               get_fit(store, job_id)))
+                                               get_fit(store, job_id), current_draft, list_drafts(store, job_id),
+                                               list_followups(store, job_id)))
             else:
                 self._error(404, "Page not found.")
         except ValueError:
@@ -189,6 +206,13 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self._error(403, "Reload the workspace before submitting the form.")
                 return
             path = urlsplit(self.path).path
+            if (draft_action := DRAFT_ACTION.fullmatch(path)) and draft_action[3] == "export":
+                job_id, draft_id = int(draft_action[1]), int(draft_action[2])
+                cv = fields.get("format") == "cv"
+                self._send(200, export_draft(self.server.store, job_id, draft_id, cv_only=cv),
+                           media="text/plain; charset=utf-8" if cv else "text/markdown; charset=utf-8",
+                           download=f"job-{job_id}-draft-{draft_id}" + ("-cv.txt" if cv else ".md"))
+                return
             if path == "/imports/mail":
                 self._send(200, views.imports(self.server.token, mail_links=board_alert_links(fields.get("content", ""))))
                 return
@@ -211,6 +235,17 @@ class DashboardHandler(BaseHTTPRequestHandler):
 
     def _apply_form(self, path, fields):
         store = self.server.store
+        if path == "/cv":
+            save_cv(store, fields.get("original", ""))
+            return "/cv?saved=1"
+        if draft := DRAFT_ACTION.fullmatch(path):
+            job_id, draft_id = int(draft[1]), int(draft[2])
+            review_draft(store, job_id, draft_id)
+            return f"/jobs/{job_id}?draft={draft_id}#application-draft"
+        if followup := FOLLOWUP_ACTION.fullmatch(path):
+            job_id = int(followup[1])
+            complete_followup(store, job_id, int(followup[2]))
+            return f"/jobs/{job_id}#follow-ups"
         if path == "/monitor/settings":
             current = store.monitor_settings()
             topic = fields.get("topic", "").strip() or current["topic"]
@@ -292,6 +327,12 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 self.server.fit_worker.wake()
             elif match[2] == "fit-override":
                 set_override(store, job_id, fields.get("label", ""), fields.get("note", ""))
+            elif match[2] == "draft":
+                draft_id = create_draft(store, job_id)
+                return f"/jobs/{job_id}?draft={draft_id}#application-draft"
+            elif match[2] == "followups":
+                add_followup(store, job_id, fields.get("due", ""), fields.get("note", ""))
+                return f"/jobs/{job_id}#follow-ups"
             else:
                 archived = fields.get("archived")
                 if archived not in {"0", "1"}:

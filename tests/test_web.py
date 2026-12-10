@@ -1,3 +1,4 @@
+from datetime import date, timedelta
 from html.parser import HTMLParser
 from http.client import HTTPConnection
 import json
@@ -7,6 +8,7 @@ from urllib.parse import urlencode
 
 import pytest
 
+from job_search.applications import get_draft
 from job_search.db import Store
 from job_search.discovery import Scan, Source, normalize_ashby, normalize_lever
 from job_search.greenhouse import SourceError, normalize_board
@@ -479,3 +481,66 @@ def test_fit_dashboard_queues_background_analysis_and_saves_manual_override(fixt
     )[0] == 303
     assert note in request(dashboard, detail)[2]
     assert request(dashboard, "/health")[0] == 200
+
+
+def test_application_dashboard_reviews_and_exports_versioned_markdown(dashboard):
+    store, _, _ = dashboard
+    token = form_token(dashboard)
+    assert request(dashboard, "/cv")[0] == 200
+    cv = "Example Candidate\nBuilt Python APIs for the student portal."
+    assert request(dashboard, "/cv", {"csrf_token": token, "original": cv})[0] == 303
+    assert "Built Python APIs for the student portal." in request(dashboard, "/cv")[2]
+    assert request(
+        dashboard, "/jobs",
+        {"csrf_token": token, "title": "Python Software Engineer Intern",
+         "company": "Example Labs", "description": "Develop Python APIs.",
+         "url": "https://example.com/careers?jobId=420", "location": "Pune, India"},
+    )[0] == 303
+    job, = store.list_jobs()
+    detail = f"/jobs/{job['id']}"
+    assert request(dashboard, detail + "/draft", {"csrf_token": token})[0] == 303
+    draft = get_draft(store, job["id"])
+    draft_path = f"{detail}/drafts/{draft['id']}"
+    assert request(dashboard, draft_path + "/export", {"csrf_token": token})[0] == 400
+    assert request(dashboard, draft_path + "/review", {"csrf_token": token})[0] == 303
+    status, _, body = request(dashboard, draft_path + "/export", {"csrf_token": token})
+    assert status == 200
+    assert "Built Python APIs for the student portal." in body
+    assert "Python Software Engineer Intern" in body
+    assert get_draft(store, job["id"])["reviewed_at"]
+
+    due = (date.today() + timedelta(days=2)).isoformat()
+    note = "Check whether the recruiter needs references"
+    assert request(
+        dashboard, detail + "/followups", {"csrf_token": token, "due": due, "note": note},
+    )[0] == 303
+    status, _, body = request(dashboard, "/actions")
+    assert status == 200
+    assert "Python Software Engineer Intern" in body
+    assert note in body
+
+
+def test_pilot_dashboard_starts_window_and_records_explicit_samples(dashboard):
+    from job_search.pilot import pilot_summary
+
+    store, _, _ = dashboard
+    token = form_token(dashboard)
+    assert request(dashboard, "/pilot")[0] == 200
+    assert pilot_summary(store)["state"] == "not_started"
+    assert request(dashboard, "/pilot/start", {"csrf_token": token})[0] == 303
+    assert pilot_summary(store)["state"] == "running"
+    assert request(
+        dashboard, "/pilot/sample",
+        {"csrf_token": token, "kind": "manual", "result": "", "minutes": "17"},
+    )[0] == 303
+    assert request(
+        dashboard, "/pilot/sample",
+        {"csrf_token": token, "kind": "coverage", "result": "missed", "minutes": ""},
+    )[0] == 303
+
+    summary = pilot_summary(store)
+    assert summary["manual_median_minutes"] == 17
+    assert summary["coverage_found"] == 0
+    assert summary["coverage_missed"] == 1
+    assert summary["app_median_minutes"] is None
+    assert summary["latency_median_seconds"] is None

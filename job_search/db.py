@@ -12,7 +12,7 @@ from .models import FIT_LABELS, JOB_TYPES, Posting, STAGES, job_kind
 
 
 APP_ID = 0x4A534541
-SCHEMA_VERSION = 4
+SCHEMA_VERSION = 5
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
@@ -151,6 +151,36 @@ CREATE TABLE fit_overrides (
     note TEXT NOT NULL
 );
 """
+APPLICATION_SCHEMA = """
+CREATE TABLE cv_revisions (
+    id INTEGER PRIMARY KEY,
+    original TEXT NOT NULL,
+    created_at TEXT NOT NULL
+);
+CREATE TABLE application_drafts (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    cv_revision INTEGER NOT NULL REFERENCES cv_revisions(id),
+    snapshot TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    reviewed_at TEXT
+);
+CREATE INDEX application_drafts_by_job ON application_drafts(job_id, id);
+CREATE TABLE application_exports (
+    id INTEGER PRIMARY KEY,
+    draft_id INTEGER NOT NULL REFERENCES application_drafts(id),
+    exported_at TEXT NOT NULL
+);
+CREATE TABLE application_followups (
+    id INTEGER PRIMARY KEY,
+    job_id INTEGER NOT NULL REFERENCES jobs(id),
+    due TEXT NOT NULL,
+    note TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    completed_at TEXT
+);
+CREATE INDEX application_followups_by_job ON application_followups(job_id, due, id);
+"""
 JOB_COLUMNS = """jobs.*, CASE (SELECT min(misses) FROM source_jobs WHERE job_id = jobs.id)
     WHEN 0 THEN 'open' WHEN 1 THEN 'possibly_closed' WHEN 2 THEN 'closed' ELSE 'unknown'
     END AS listing_state"""
@@ -201,6 +231,11 @@ class Store:
                 for statement in FIT_SCHEMA.strip().rstrip(";").split(";"):
                     db.execute(statement)
                 db.execute("INSERT INTO fit_profile VALUES (1, '', ?)", (DEFAULT_MODEL,))
+                db.execute("PRAGMA user_version = 4")
+                version = 4
+            if version == 4:
+                for statement in APPLICATION_SCHEMA.strip().rstrip(";").split(";"):
+                    db.execute(statement)
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             db.executemany("INSERT OR IGNORE INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
 
@@ -233,6 +268,9 @@ class Store:
             if not db.execute("SELECT facts, model FROM fit_profile WHERE id = 1").fetchone():
                 raise ValueError("This database is missing its local fit profile.")
             for table in ("fit_requests", "fit_results", "fit_overrides"):
+                db.execute(f"SELECT * FROM {table} LIMIT 0")
+        if version >= 5:
+            for table in ("cv_revisions", "application_drafts", "application_exports", "application_followups"):
                 db.execute(f"SELECT * FROM {table} LIMIT 0")
 
     def save_posting(self, posting: Posting) -> int:

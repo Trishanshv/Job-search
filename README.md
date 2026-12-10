@@ -64,11 +64,18 @@ python -m job_search --db .\job-search-restored.sqlite3 serve --open
 
 Backup and restore expect a new destination file. Stop the first server before starting another on the same port.
 
-## What the app will do
+## Prepare an application
+
+1. Open **CV profile** from the workspace and paste the plain-text CV you can verify. Saving changed text creates a revision.
+2. Open a job and choose **Prepare draft**. Review the selected CV text alongside your original. The draft includes a fit brief, answer prompts, recruiter outreach and interview preparation. Run **Analyze fit** first if you want a current Ollama report included.
+3. Mark the draft reviewed and download the application Markdown or selected CV text. Use the exports as editable working documents before submitting.
+4. Set the application stage and add a dated follow-up. Open **Actions** to see deadlines and outstanding follow-ups. Each draft and export retains its CV revision and posting details.
+
+## What the app does
 
 1. **Find jobs.** Bring direct employer postings and optional job-board saved searches into one inbox. Keep the original link, flag likely duplicates and show when each source was last checked.
 2. **Send timely alerts.** Run a quiet Windows background worker and send matching jobs to your phone through ntfy. The local worker checks sources while your PC is awake and online.
-3. **Explain fit and prepare applications.** Use a local Ollama model to compare a posting against your CV and produce drafts you can inspect, edit and export.
+3. **Explain fit and prepare applications.** Use your verified CV and, when available, the local Ollama fit report to prepare drafts for review and export.
 4. **Track outcomes.** Keep deadlines, assessments, interviews and follow-ups in one application timeline. You review and submit each application.
 
 ## How it will be built

@@ -92,6 +92,9 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .preserve { white-space: pre-wrap; overflow-wrap: anywhere; }
 .wrap { overflow-wrap: anywhere; }
 .fit-facts { margin-top: 12px; }
+.draft-compare { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.draft-compare > div { min-width: 0; }
+.cv-text { max-height: 25rem; overflow: auto; background: #eff4f5; border-radius: 8px; padding: 10px; }
 .intake details { margin-top: 13px; }
 .intake q { overflow-wrap: anywhere; }
 .description { border-top: 1px solid var(--line); padding-top: 14px; }
@@ -101,6 +104,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 @media (max-width: 760px) {
   .frame { padding-left: 14px; padding-right: 14px; }
   .workspace { grid-template-columns: 1fr; }
+  .draft-compare { grid-template-columns: 1fr; }
   .top nav { gap: 12px; font-size: .82rem; }
   .top .bar { flex-wrap: wrap; align-content: center; column-gap: 16px; row-gap: 3px; }
   .page-heading { margin-top: 24px; }

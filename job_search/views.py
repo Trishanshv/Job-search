@@ -2,6 +2,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from urllib.parse import urlencode
 
+from .applications import MAX_CV
 from .discovery import PROVIDERS
 from .fit import FACT_FIELDS, MAX_DESCRIPTION, MAX_PROFILE, MODELS
 from .matching import assess, filter_jobs
@@ -86,7 +87,7 @@ def workspace(jobs, token, preferences, searches, view="inbox", search="", notic
     fit_options = _options({"all": "Any match status", **FIT_LABELS}, fit)
     order_options = _options({"recent": "Recently seen", "fit": "Fit and profile evidence"}, "fit" if ranked else "recent")
     return layout("Workspace", f"""
-<div class="page-heading"><h1>Job workspace</h1></div>
+<div class="page-heading"><h1>Job workspace</h1><p><a href="/actions">Deadlines and follow-ups</a></p></div>
 {message}
 <div class="workspace"><section class="panel">
 <nav class="tabs" aria-label="Job views">{''.join(tabs)}</nav>
@@ -123,7 +124,8 @@ def _local_time(value):
     return f'<time datetime="{escape(value)}">{date.strftime("%d %b %Y, %H:%M IST")}</time>'
 
 
-def job_detail(job, history, token, preferences, observations, duplicates, analysis=None):
+def job_detail(job, history, token, preferences, observations, duplicates, analysis=None,
+               draft=None, drafts=(), followups=()):
     job_id = job["id"]
     title, company, location = (escape(job[field]) for field in ("title", "company", "location"))
     posting = (f'<a class="button" href="{escape(job["url"])}" target="_blank" rel="noopener noreferrer">'
@@ -172,13 +174,14 @@ def job_detail(job, history, token, preferences, observations, duplicates, analy
 {observed}
 <div class="preserve description">{description}</div></section>
 {_fit_section(job, analysis, token)}
+{_application_section(job_id, draft, drafts, token)}
 <section class="panel intake"><h2>Application history</h2>{timeline}</section>
 {suggestions}</div><aside class="tools"><section class="panel intake"><h2>Application stage{archived_badge}</h2>
 <form method="post" action="/jobs/{job_id}/stage">{token_input}
 <label for="job-stage">Stage</label><select id="job-stage" name="stage">{options}</select>
 <label>Note <span class="muted">(optional)</span><textarea name="note" rows="4" maxlength="4000"></textarea></label>
 <button type="submit">Save stage</button></form>
-</section><section class="panel intake">
+</section>{_followup_section(job_id, followups, token)}<section class="panel intake">
 <form method="post" action="/jobs/{job_id}/archive">{token_input}
 <input type="hidden" name="archived" value="{int(not archived)}">
 <button class="secondary">{archive_text}</button></form></section></aside></div>""", "jobs")
@@ -189,6 +192,7 @@ def settings(preferences, token, saved=False):
     return layout("Search preferences", f"""
 <div class="page-heading"><h1>Search preferences</h1></div>{notice}
 <p class="match-summary"><a href="/fit-profile">Edit profile facts and local model</a></p>
+<p class="match-summary"><a href="/cv">Manage verified CV text</a></p>
 <section class="panel intake narrow">
 <form method="post" action="/settings">{form_token(token)}
 <label>Target roles<input name="roles" maxlength="500" value="{escape(preferences["roles"])}" required></label>
@@ -213,6 +217,84 @@ def fit_profile(profile, token, saved=False):
 <p class="help">Add facts you can verify, such as skills, projects, graduation year and experience.
 The analysis uses the Ollama service on this PC.</p>
 <button type="submit">Save local profile</button></form></section>''', "settings")
+
+
+def cv_profile(cv, token, saved=False):
+    notice = '<p class="notice" role="status">CV revision saved.</p>' if saved else ""
+    revision = f'<p class="muted">Current revision {cv["id"]}</p>' if cv else ""
+    original = cv["original"] if cv else ""
+    return layout("Verified CV", f'''
+<a class="back" href="/settings">← Preferences</a>
+<div class="page-heading"><h1>Verified CV</h1></div>{notice}
+<section class="panel intake narrow">{revision}
+<form method="post" action="/cv">{form_token(token)}
+<label for="cv-original">Original CV text</label>
+<textarea id="cv-original" name="original" rows="16" maxlength="{MAX_CV}" required>{escape(original)}</textarea>
+<p class="help">Paste text you have verified. Keep section headings and context. Saving a revision leaves previous drafts tied to their originals.</p>
+<button type="submit">Save verified CV</button></form></section>''', "settings")
+
+
+def _application_section(job_id, draft, drafts, token):
+    token_input = form_token(token)
+    links = " · ".join(f'<a href="/jobs/{job_id}?draft={item["id"]}#application-draft">Draft {item["id"]}</a>'
+                       for item in drafts[:15])
+    current = ""
+    if draft:
+        draft_id = draft["id"]
+        selected = escape("\n".join(draft["selected"]))
+        sections = ""
+        for field, heading in (("fit", "Fit brief"), ("answers", "Application answer drafts"),
+                               ("interview", "Interview questions")):
+            items = "".join(f"<li>{escape(line)}</li>" for line in draft[field])
+            sections += f"<h3>{heading}</h3><ul>{items}</ul>"
+        sections += f'<h3>Recruiter draft</h3><p class="preserve">{escape(draft["recruiter"])}</p>'
+        if draft["reviewed_at"]:
+            review = f'''<p class="muted">Reviewed {_local_time(draft["reviewed_at"])}</p>
+<form method="post" action="/jobs/{job_id}/drafts/{draft_id}/export">{token_input}
+<button class="secondary">Export application package</button>
+<button class="secondary" name="format" value="cv">Export CV text</button></form>'''
+        else:
+            review = f'''<form method="post" action="/jobs/{job_id}/drafts/{draft_id}/review">{token_input}
+<button>Mark reviewed</button></form>'''
+        current = f'''<p class="muted">Draft {draft_id} · CV revision {draft["cv_revision"]}</p>
+<div class="draft-compare"><div><h3>Original CV</h3><div class="preserve cv-text">{escape(draft["original"])}</div></div>
+<div><h3>Tailored CV</h3><div class="preserve cv-text">{selected}</div></div></div>
+{sections}{review}'''
+    return f'''<section class="panel intake" id="application-draft"><h2>Application prep</h2>
+<p><a href="/cv">Edit verified CV</a></p>
+<form method="post" action="/jobs/{job_id}/draft">{token_input}<button class="secondary">Create application draft</button></form>
+<p class="help">{links}</p>{current}</section>'''
+
+
+def _followup_section(job_id, followups, token):
+    token_input = form_token(token)
+    rows = []
+    for followup in followups:
+        done = '<small>Completed</small>' if followup["completed_at"] else f'''
+<form method="post" action="/jobs/{job_id}/followups/{followup["id"]}/complete">{token_input}
+<button class="secondary">Mark complete</button></form>'''
+        rows.append(f'<li><strong>{escape(followup["due"])}</strong> · {escape(followup["note"])} {done}</li>')
+    history = f'<ul class="timeline">{"".join(rows)}</ul>' if rows else ""
+    return f'''<section class="panel intake" id="follow-ups"><h2>Follow-ups</h2>{history}
+<form method="post" action="/jobs/{job_id}/followups">{token_input}
+<label>Due date<input type="date" name="due" required></label>
+<label>Follow-up note<textarea name="note" rows="2" maxlength="800" required></textarea></label>
+<button class="secondary">Add follow-up</button></form></section>'''
+
+
+def application_actions(rows):
+    today = datetime.now(IST).date().isoformat()
+    items = []
+    for item in rows:
+        label = "Deadline" if item["kind"] == "deadline" else "Follow-up"
+        overdue = ' <span class="stage fit-review">Overdue</span>' if item["due"] < today else ""
+        items.append(f'''<li class="job-row"><div><a href="/jobs/{item["job_id"]}">{escape(item["title"])}</a>
+<div class="muted">{escape(item["company"])}</div><p>{escape(item["note"])}</p></div>
+<div>{label} · <time datetime="{escape(item["due"])}">{escape(item["due"])}</time>{overdue}</div></li>''')
+    content = f'<ul class="job-list">{"".join(items)}</ul>' if items else '<p class="empty">No deadlines or follow-ups.</p>'
+    return layout("Deadlines and follow-ups", f'''
+<a class="back" href="/">← Workspace</a><div class="page-heading"><h1>Deadlines and follow-ups</h1></div>
+<section class="panel">{content}</section>''', "jobs")
 
 
 def _fit_section(job, analysis, token):
