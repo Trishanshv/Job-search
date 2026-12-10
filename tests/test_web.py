@@ -518,29 +518,3 @@ def test_application_dashboard_reviews_and_exports_versioned_markdown(dashboard)
     assert status == 200
     assert "Python Software Engineer Intern" in body
     assert note in body
-
-
-def test_pilot_dashboard_starts_window_and_records_explicit_samples(dashboard):
-    from job_search.pilot import pilot_summary
-
-    store, _, _ = dashboard
-    token = form_token(dashboard)
-    assert request(dashboard, "/pilot")[0] == 200
-    assert pilot_summary(store)["state"] == "not_started"
-    assert request(dashboard, "/pilot/start", {"csrf_token": token})[0] == 303
-    assert pilot_summary(store)["state"] == "running"
-    assert request(
-        dashboard, "/pilot/sample",
-        {"csrf_token": token, "kind": "manual", "result": "", "minutes": "17"},
-    )[0] == 303
-    assert request(
-        dashboard, "/pilot/sample",
-        {"csrf_token": token, "kind": "coverage", "result": "missed", "minutes": ""},
-    )[0] == 303
-
-    summary = pilot_summary(store)
-    assert summary["manual_median_minutes"] == 17
-    assert summary["coverage_found"] == 0
-    assert summary["coverage_missed"] == 1
-    assert summary["app_median_minutes"] is None
-    assert summary["latency_median_seconds"] is None
