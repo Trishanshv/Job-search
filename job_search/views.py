@@ -150,6 +150,7 @@ def job_detail(job, history, token, preferences, observations, duplicates, analy
     sources_list = "".join(
         f'<li><a href="{escape(item["url"])}" target="_blank" rel="noopener noreferrer">'
         f'{escape(item["company"])} · {PROVIDERS[item["provider"]]}</a>'
+        f' <span>{escape(item["location"])}</span>'
         f' <span class="muted">{_local_time(item["last_seen"])}</span></li>'
         for item in observations
     )

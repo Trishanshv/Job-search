@@ -3,10 +3,13 @@ from datetime import datetime, timedelta, timezone
 import io
 import json
 
+import pytest
+
 from job_search.coverage import normalize_workable
 from job_search.db import Store
 from job_search.discovery import Scan, Source
 from job_search.greenhouse import SourceError
+from job_search.matching import assess
 from job_search.models import Posting
 from job_search.monitor import deliver_pending, publish, run_cycle, worker_lock
 
@@ -288,7 +291,6 @@ def test_cold_source_crosspost_cannot_hide_alert_from_warmed_source(tmp_path, mo
     assert sent[0][3].split("&", 1)[0] == url
 
 
-
 def test_ist_date_only_deadline_remains_actionable_through_its_last_minute(tmp_path, monkeypatch):
     store, source, source_id = start_monitor(tmp_path)
     instant = datetime(2026, 12, 11, 18, 28, tzinfo=timezone.utc)
@@ -297,7 +299,9 @@ def test_ist_date_only_deadline_remains_actionable_through_its_last_minute(tmp_p
     store.record_scan(source_id, Scan([baseline]))
     eligible = replace(vacancy(source, "eligible"), deadline="2026-12-11")
     expired = replace(vacancy(source, "expired"), deadline="2026-12-10")
-    store.record_scan(source_id, Scan([baseline, eligible, expired]))
+    stale_timestamp = replace(vacancy(source, "stale-timestamp"),
+                              deadline="2026-12-11T23:57:00+05:30")
+    store.record_scan(source_id, Scan([baseline, eligible, expired, stale_timestamp]))
     ids = {row["external_id"]: row["id"] for row in store.list_jobs()}
     assert [alert["job_id"] for alert in store.outbox()] == [ids["eligible"]]
 
@@ -322,3 +326,98 @@ def test_timezone_deadline_can_expire_between_scan_and_push(tmp_path, monkeypatc
     deliver_pending(store, now=instant + timedelta(minutes=6))
     assert store.outbox()[0]["status"] == "expired"
     assert calls == []
+
+
+def test_recent_review_match_transition_sends_once_without_alerting_historical_baseline(tmp_path, monkeypatch):
+    store, source, source_id = start_monitor(tmp_path)
+    instant = datetime.now(timezone.utc).replace(microsecond=0)
+    monkeypatch.setattr("job_search.db.timestamp", lambda: instant.isoformat(timespec="seconds"))
+    historical = vacancy(source, "historical", location="Remote")
+    store.record_scan(source_id, Scan([historical]))
+    new = vacancy(source, "new-review", location="Remote")
+    store.record_scan(source_id, Scan([historical, new]))
+    assert store.outbox() == []
+
+    historical = replace(historical, location="Pune, India")
+    new = replace(new, location="Remote / India")
+    store.record_scan(source_id, Scan([historical, new]))
+    new_id = next(row["id"] for row in store.list_jobs() if row["external_id"] == new.external_id)
+    assert [alert["job_id"] for alert in store.outbox()] == [new_id]
+    calls = []
+    monkeypatch.setattr("job_search.monitor.publish", lambda *args: calls.append(args) or "fixture-id")
+
+    deliver_pending(store, now=instant)
+    store.record_scan(source_id, Scan([historical, new]))
+    deliver_pending(store, now=instant)
+    assert [call[3] for call in calls] == [new.url]
+    alert, = store.outbox()
+    assert alert["status"] == "sent"
+
+
+@pytest.mark.parametrize("vague_first", [False, True])
+def test_vague_crosspost_preserves_india_match_and_alert_in_both_scan_orders(
+    tmp_path, monkeypatch, vague_first,
+):
+    store, primary, primary_id = start_monitor(tmp_path)
+    secondary = Source("lever", "example-evidence", "Example Labs")
+    secondary_id = store.save_source(secondary)
+    store.record_scan(primary_id, Scan([vacancy(primary, "baseline-primary")]))
+    store.record_scan(secondary_id, Scan([vacancy(secondary, "baseline-secondary")]))
+    link = "https://example.com/careers?jobId=1234"
+    strong = vacancy(primary, "official", url=link, location="Pune, India")
+    vague = vacancy(secondary, "vague", url=link + "&utm_source=duplicate", location="Remote")
+    scans = [(primary_id, strong), (secondary_id, vague)]
+    for source_id, posting in reversed(scans) if vague_first else scans:
+        store.record_scan(source_id, Scan([posting]))
+
+    jobs = [job for job in store.list_jobs() if job["url"].split("&", 1)[0] == link]
+    job, = jobs
+    assert "Pune" in job["location"] and "India" in job["location"]
+    assert {source["location"] for source in store.job_sources(job["id"])} == {"Pune, India", "Remote"}
+    calls = []
+    monkeypatch.setattr("job_search.monitor.publish", lambda *args: calls.append(args) or "fixture-id")
+    deliver_pending(store)
+    assert [call[3].split("&", 1)[0] for call in calls] == [link]
+    assert [alert["status"] for alert in store.outbox()] == ["sent"]
+
+
+@pytest.mark.parametrize("restriction_first", [False, True])
+def test_conflicting_crosspost_restrictions_remain_visible_but_no_push_is_sent(
+    tmp_path, monkeypatch, restriction_first,
+):
+    store, primary, primary_id = start_monitor(tmp_path)
+    secondary = Source("lever", "example-conflict", "Example Labs")
+    secondary_id = store.save_source(secondary)
+    store.record_scan(primary_id, Scan([vacancy(primary, "baseline-local")]))
+    store.record_scan(secondary_id, Scan([vacancy(secondary, "baseline-foreign")]))
+    link = "https://example.com/careers?jobId=9001"
+    local = vacancy(primary, "local", url=link, location="Remote / India")
+    foreign = vacancy(secondary, "foreign", url=link, location="Remote / United States only")
+    scans = [(primary_id, local), (secondary_id, foreign)]
+    for source_id, posting in reversed(scans) if restriction_first else scans:
+        store.record_scan(source_id, Scan([posting]))
+
+    job, = [job for job in store.list_jobs() if job["url"] == link]
+    assert {source["location"] for source in store.job_sources(job["id"])} == {
+        "Remote / India", "Remote / United States only",
+    }
+    assert assess(job, store.get_preferences()).status == "review"
+    calls = []
+    monkeypatch.setattr("job_search.monitor.publish", lambda *args: calls.append(args) or "fixture-id")
+    deliver_pending(store)
+    assert calls == []
+
+
+def test_stale_review_match_transition_does_not_send_a_new_alert(tmp_path, monkeypatch):
+    store, source, source_id = start_monitor(tmp_path)
+    current = datetime.now(timezone.utc).replace(microsecond=0)
+    instant = current - timedelta(days=30)
+    monkeypatch.setattr("job_search.db.timestamp", lambda: instant.isoformat(timespec="seconds"))
+    old = vacancy(source, "baseline")
+    delayed = vacancy(source, "delayed", location="Remote")
+    store.record_scan(source_id, Scan([old]))
+    store.record_scan(source_id, Scan([old, delayed]))
+
+    instant = current
+    store.record_scan(source_id, Scan([old, replace(delayed, location="Remote / India")]))
+    assert store.outbox() == []

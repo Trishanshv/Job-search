@@ -126,6 +126,27 @@ def _required_description(description):
     return "\n".join(required_lines)
 
 
+def remote_source_scope(location, description, preferences):
+    """Return explicit India-compatible and incompatible evidence from a board."""
+    result = set()
+    explicit_foreign = bool(ONLY_FOREIGN.search(location) or (
+        REMOTE.search(location) and FOREIGN.search(location) and not INDIA.search(location)
+    ))
+    if explicit_foreign:
+        result.add("exclude")
+    elif INDIA.search(location) or GLOBAL.search(location):
+        result.add("match")
+    described = _remote_description_status(description, preferences)
+    if described in {"match", "exclude"}:
+        result.add(described)
+    return result
+
+
+def description_priority(description):
+    required = _required_description(description)
+    return bool(YEARS.search(required) or EDUCATION_GATE.search(required)), len(description)
+
+
 def assess(job, preferences, *, now=None):
     if job.get("listing_state") == "closed":
         return Assessment("exclude", "The posting was absent from two complete scans of each known source.")
@@ -141,6 +162,8 @@ def assess(job, preferences, *, now=None):
     ))
     if OTHER_FUNCTIONS.search(title) or not role:
         return Assessment("exclude", "The title does not match your target roles.")
+    if job.get("location_conflict"):
+        return Assessment("review", "Employer sources report conflicting applicant locations.")
     place = _location_status(location, preferences["locations"])
     if REMOTE.search(location) or GLOBAL.search(location):
         described_place = _remote_description_status(description, preferences["locations"])

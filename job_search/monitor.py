@@ -9,6 +9,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request
 
 from .db import timestamp
+from .deadlines import deadline_passed
 from .discovery import fetch_source
 from .greenhouse import SourceError, urlopen
 from .matching import assess
@@ -91,11 +92,14 @@ def deliver_pending(store, now=None):
             break
         job_id = queued["job_id"]
         job = store.get_job(job_id)
-        if job and job["listing_state"] == "possibly_closed":
+        if not job or job["archived"] or not job["url"] or deadline_passed(job["deadline"], now):
+            store.update_alert(job_id, "expired", due, "Posting unavailable or past its deadline.", attempted=False)
+            continue
+        if job["listing_state"] == "possibly_closed":
             store.update_alert(job_id, "pending", (now + timedelta(minutes=5)).isoformat(timespec="seconds"),
                                "Waiting for the next source check.", attempted=False)
             continue
-        if not job or job["archived"] or not job["url"] or assess(job, preferences, now=now).status != "match":
+        if assess(job, preferences, now=now).status != "match":
             store.update_alert(job_id, "expired", due, "Posting closed or no longer matches.", attempted=False)
             continue
         try:

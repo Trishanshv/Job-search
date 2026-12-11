@@ -1,18 +1,19 @@
 from contextlib import closing, contextmanager
 from dataclasses import replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from hashlib import sha256
 from pathlib import Path
 import re
 import sqlite3
 
 from .discovery import STARTER_SOURCES, Scan, Source
 from .fit import DEFAULT_MODEL
-from .matching import assess
+from .matching import assess, description_priority, remote_source_scope
 from .models import FIT_LABELS, JOB_TYPES, Posting, STAGES, job_kind
 
 
 APP_ID = 0x4A534541
-SCHEMA_VERSION = 6
+SCHEMA_VERSION = 7
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
@@ -204,6 +205,24 @@ CREATE TABLE pilot_samples (
     logged_at TEXT NOT NULL
 );
 """
+SOURCE_EVIDENCE_SCHEMA = """
+ALTER TABLE jobs ADD COLUMN location_conflict INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE source_jobs ADD COLUMN location TEXT NOT NULL DEFAULT '';
+ALTER TABLE source_jobs ADD COLUMN description TEXT NOT NULL DEFAULT '';
+ALTER TABLE source_runs ADD COLUMN posting_signature TEXT NOT NULL DEFAULT '';
+CREATE TABLE alert_candidates (
+    job_id INTEGER PRIMARY KEY REFERENCES jobs(id),
+    first_seen TEXT NOT NULL
+);
+CREATE INDEX alert_candidates_by_age ON alert_candidates(first_seen);
+UPDATE source_jobs
+SET (location, description) = (SELECT j.location, j.description FROM jobs j WHERE j.id = source_jobs.job_id)
+WHERE EXISTS (
+    SELECT 1 FROM jobs j JOIN sources s ON s.id = source_jobs.source_id
+    WHERE j.id = source_jobs.job_id AND j.source = s.provider || ':' || s.token
+      AND j.external_id = source_jobs.external_id
+);
+"""
 JOB_COLUMNS = """jobs.*, CASE (SELECT min(misses) FROM source_jobs WHERE job_id = jobs.id)
     WHEN 0 THEN 'open' WHEN 1 THEN 'possibly_closed' WHEN 2 THEN 'closed' ELSE 'unknown'
     END AS listing_state"""
@@ -264,6 +283,11 @@ class Store:
             if version == 5:
                 for statement in PILOT_SCHEMA.strip().rstrip(";").split(";"):
                     db.execute(statement)
+                db.execute("PRAGMA user_version = 6")
+                version = 6
+            if version == 6:
+                for statement in SOURCE_EVIDENCE_SCHEMA.strip().rstrip(";").split(";"):
+                    db.execute(statement)
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             db.executemany("INSERT OR IGNORE INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
 
@@ -303,6 +327,11 @@ class Store:
         if version >= 6:
             for table in ("pilot_window", "pilot_observations", "pilot_samples"):
                 db.execute(f"SELECT * FROM {table} LIMIT 0")
+        if version >= 7:
+            db.execute("SELECT location_conflict FROM jobs LIMIT 0")
+            db.execute("SELECT location, description FROM source_jobs LIMIT 0")
+            db.execute("SELECT posting_signature FROM source_runs LIMIT 0")
+            db.execute("SELECT job_id, first_seen FROM alert_candidates LIMIT 0")
 
     def save_posting(self, posting: Posting) -> int:
         return self.save_postings([posting])[0]
@@ -313,7 +342,10 @@ class Store:
         now = timestamp()
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
-            return [self._save(db, posting, now) for posting in batch]
+            job_ids = [self._save(db, posting, now) for posting in batch]
+            for job_id in set(job_ids):
+                self._resolve_source_evidence(db, job_id)
+            return job_ids
 
     @staticmethod
     def _save(db, posting: Posting, now: str) -> int:
@@ -400,7 +432,8 @@ class Store:
     def job_sources(self, job_id: int) -> list[dict]:
         with self._connect() as db:
             return [dict(row) for row in db.execute(
-                """SELECT sources.company, sources.provider, source_jobs.url, source_jobs.last_seen, source_jobs.misses
+                """SELECT sources.company, sources.provider, source_jobs.url, source_jobs.last_seen,
+                          source_jobs.misses, source_jobs.location
                    FROM source_jobs JOIN sources ON sources.id = source_jobs.source_id
                    WHERE source_jobs.job_id = ? ORDER BY sources.provider""", (job_id,))]
 
@@ -410,6 +443,33 @@ class Store:
                 """SELECT id, title, company, location FROM jobs
                    WHERE company = ? COLLATE NOCASE AND id <> ? ORDER BY last_seen DESC, id DESC LIMIT 40""",
                 (job["company"], job["id"]))]
+
+    @staticmethod
+    def _resolve_source_evidence(db, job_id):
+        observations = db.execute(
+            """SELECT sj.location, sj.description FROM source_jobs sj JOIN sources s ON sj.source_id = s.id
+               WHERE sj.job_id = ? AND sj.misses < 2 ORDER BY sj.misses, s.provider, s.token""",
+            (job_id,),
+        ).fetchall()
+        specific, generic = [], []
+        scopes = set()
+        descriptions = []
+        for item in observations:
+            location = item["location"]
+            normalized = " ".join(re.findall(r"\w+", location.casefold()))
+            if location:
+                if normalized in {"remote", "hybrid", "onsite", "on site", "multiple locations", "unspecified", "unknown"}:
+                    generic.append(location)
+                else:
+                    specific.append(location)
+            scopes.update(remote_source_scope(location, item["description"], DEFAULT_LOCATIONS))
+            if item["description"]:
+                descriptions.append(item["description"])
+        location = " / ".join(dict.fromkeys(specific)) if specific else next(iter(generic), "")
+        description = max(descriptions, key=description_priority, default="")
+        db.execute("""UPDATE jobs SET location = coalesce(nullif(?, ''), location),
+                      description = coalesce(nullif(?, ''), description), location_conflict = ? WHERE id = ?""",
+                   (location, description, int(len(scopes) > 1), job_id))
 
     def record_scan(self, source_id: int, scan: Scan) -> int:
         source = self.get_source(source_id)
@@ -422,10 +482,15 @@ class Store:
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             now = timestamp()
+            instant = datetime.fromisoformat(now)
+            oldest_candidate = (instant - timedelta(hours=48)).isoformat(timespec="seconds")
             message = scan.message
+            signature = ""
             if complete and batch:
+                signature = sha256("\0".join(sorted(posting.external_id for posting in batch)).encode()).hexdigest()
                 recent = db.execute(
-                    "SELECT status, count, message FROM source_runs WHERE source_id = ? ORDER BY id DESC LIMIT 1",
+                    """SELECT status, message, posting_signature FROM source_runs
+                       WHERE source_id = ? ORDER BY id DESC LIMIT 1""",
                     (source_id,),
                 ).fetchone()
                 previous = db.execute(
@@ -434,7 +499,7 @@ class Store:
                 ).fetchone()
                 if previous and previous["count"] >= 10 and len(batch) * 3 < previous["count"] and not (
                     recent["status"] == "partial" and recent["message"] == VERIFYING_SOURCE_DROP
-                    and recent["count"] == len(batch)
+                    and recent["posting_signature"] == signature
                 ):
                     complete = False
                     message = VERIFYING_SOURCE_DROP
@@ -443,41 +508,61 @@ class Store:
             pilot = db.execute("SELECT 1 FROM pilot_window WHERE start_at <= ? AND ? < end_at", (now, now)).fetchone()
             previous_max = db.execute("SELECT coalesce(max(id), 0) FROM jobs").fetchone()[0]
             preferences = db.execute("SELECT * FROM preferences WHERE id = 1").fetchone() if baselined or pilot else None
+            if baselined:
+                db.execute("DELETE FROM alert_candidates WHERE first_seen < ?", (oldest_candidate,))
             run_id = db.execute(
-                """INSERT INTO source_runs(source_id, status, count, message, checked_at)
-                   VALUES (?, ?, ?, ?, ?) RETURNING id""",
+                """INSERT INTO source_runs(source_id, status, count, message, checked_at, posting_signature)
+                   VALUES (?, ?, ?, ?, ?, ?) RETURNING id""",
                 (source_id, "complete" if complete else "partial", len(batch),
-                 message or ("" if complete else "Unable to verify a complete board."), now),
+                 message or ("" if complete else "Unable to verify a complete board."), now, signature),
             ).fetchone()[0]
             db.execute("CREATE TEMP TABLE seen (job_id INTEGER PRIMARY KEY)")
             for posting in batch:
                 job_id = self._save(db, posting, now)
                 db.execute(
-                    """INSERT INTO source_jobs(source_id, job_id, external_id, url, last_seen)
-                       VALUES (?, ?, ?, ?, ?) ON CONFLICT(source_id, job_id) DO UPDATE SET
+                    """INSERT INTO source_jobs(source_id, job_id, external_id, url, last_seen, location, description)
+                       VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(source_id, job_id) DO UPDATE SET
                        external_id = excluded.external_id, url = excluded.url,
-                       last_seen = excluded.last_seen, misses = 0""",
-                    (source_id, job_id, posting.external_id, posting.url, now),
+                       last_seen = excluded.last_seen, misses = 0, location = excluded.location,
+                       description = excluded.description""",
+                    (source_id, job_id, posting.external_id, posting.url, now, posting.location, posting.description),
                 )
                 db.execute("INSERT OR IGNORE INTO seen VALUES (?)", (job_id,))
-                if preferences is not None and job_id > previous_max:
-                    job = dict(db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone())
-                    relevant = bool(job["url"]) and assess(job, preferences, now=datetime.fromisoformat(now)).status == "match"
-                    if pilot:
-                        db.execute("INSERT OR IGNORE INTO pilot_observations VALUES (?, ?, ?, ?)",
-                                   (job_id, source_id, now, int(relevant)))
-                    if baselined and relevant:
-                        db.execute("""INSERT OR IGNORE INTO alert_outbox(job_id, status, created_at, next_at)
-                                      VALUES (?, 'pending', ?, ?)""", (job_id, now, now))
+            refreshed = {row[0] for row in db.execute("SELECT job_id FROM seen")}
             for external_id in scan.unlisted_ids:
                 db.execute("""INSERT OR IGNORE INTO seen SELECT job_id FROM source_jobs
                               WHERE source_id = ? AND external_id = ?""", (source_id, external_id))
                 db.execute("""UPDATE source_jobs SET misses = 0, last_seen = ?
                               WHERE source_id = ? AND external_id = ?""", (now, source_id, external_id))
             if complete:
-                db.execute(
+                removed = db.execute(
                     """UPDATE source_jobs SET misses = min(2, misses + 1)
-                       WHERE source_id = ? AND job_id NOT IN (SELECT job_id FROM seen)""", (source_id,))
+                       WHERE source_id = ? AND misses < 2 AND job_id NOT IN (SELECT job_id FROM seen)
+                       RETURNING job_id""", (source_id,))
+                refresh_evidence = refreshed | {row[0] for row in removed}
+            else:
+                refresh_evidence = refreshed
+            for job_id in refresh_evidence:
+                self._resolve_source_evidence(db, job_id)
+            if preferences is not None:
+                for job_id in sorted(refreshed):
+                    is_new = job_id > previous_max
+                    if baselined and is_new:
+                        db.execute("INSERT OR IGNORE INTO alert_candidates VALUES (?, ?)", (job_id, now))
+                    can_alert = baselined and db.execute(
+                        "SELECT 1 FROM alert_candidates WHERE job_id = ?", (job_id,)
+                    ).fetchone()
+                    if not can_alert and not (pilot and is_new):
+                        continue
+                    job = dict(db.execute(f"SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,)).fetchone())
+                    relevant = bool(job["url"]) and assess(job, preferences, now=instant).status == "match"
+                    if pilot and is_new:
+                        db.execute("INSERT OR IGNORE INTO pilot_observations VALUES (?, ?, ?, ?)",
+                                   (job_id, source_id, now, int(relevant)))
+                    if can_alert and relevant and not job["archived"]:
+                        db.execute("""INSERT OR IGNORE INTO alert_outbox(job_id, status, created_at, next_at)
+                                      VALUES (?, 'pending', ?, ?)""", (job_id, now, now))
+                        db.execute("DELETE FROM alert_candidates WHERE job_id = ?", (job_id,))
             if watching and (complete or (source.provider == "workable" and bool(batch)
                                          and scan.message.startswith("Workable's public listing"))):
                 db.execute("INSERT OR IGNORE INTO alert_baselines VALUES (?)", (source_id,))
