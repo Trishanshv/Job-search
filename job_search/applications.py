@@ -60,6 +60,7 @@ def _cv_spans(original):
             header.append(row)
     spans = []
     heading = None
+    lead = []
     span = []
     for index, line in rows[first + len(header):]:
         label = line.strip().strip("# ").rstrip(":").casefold()
@@ -68,20 +69,24 @@ def _cv_spans(original):
             line.rstrip().endswith(":") or label in SECTION_NAMES or line.lstrip().startswith("#")
             or bool(NON_CLAIM_HEADING.match(label))
         )
-        if not label or is_bullet or is_heading:
+        if is_bullet and span and not lead and not BULLET.match(span[0][1]):
+            lead, span = span, []
+        elif not label or is_bullet or is_heading:
             if span:
-                spans.append((heading, span))
+                spans.append((heading, lead, span))
                 span = []
+        if not label or is_heading:
+            lead = []
         if is_heading:
             heading = (index, line)
         elif label:
             span.append((index, line))
     if span:
-        spans.append((heading, span))
+        spans.append((heading, lead, span))
     return header, [
-        (heading, span) for heading, span in spans
+        (heading, lead, span) for heading, lead, span in spans
         if not (heading and NON_CLAIMS.search(heading[1]))
-        and not NON_CLAIM_TEXT.search(" ".join(line for _, line in span))
+        and not NON_CLAIM_TEXT.search(" ".join(line for _, line in [*lead, *span]))
     ]
 
 
@@ -90,16 +95,17 @@ def _select(original, job, skills):
     important = set().union(*(_tokens(skill["value"]) for skill in skills))
     header, spans = _cv_spans(original)
     candidates = []
-    for heading, span in spans:
+    for heading, lead, span in spans:
         words = _tokens(" ".join(line for _, line in span))
         score = 3 * len(words & important) + len(words & keywords)
         if score:
-            candidates.append((score, heading, span))
+            candidates.append((score, heading, lead, span))
     ranked = sorted(candidates, key=lambda row: -row[0])[:8]
     selected = dict(header)
-    for _, heading, span in ranked:
+    for _, heading, lead, span in ranked:
         if heading:
             selected[heading[0]] = heading[1]
+        selected.update(lead)
         selected.update(span)
     return [selected[index] for index in sorted(selected)]
 
@@ -202,10 +208,13 @@ def export_draft(store, job_id, draft_id, cv_only=False):
             raise ValueError("Review the application draft before exporting.")
         header, spans = _cv_spans(draft["original"])
         allowed = {line for _, line in header}
-        for heading, span in spans:
+        selected = set(draft["selected"])
+        for heading, lead, span in spans:
+            if any(line in selected for _, line in span) and any(line not in selected for _, line in lead):
+                raise ValueError("Create and review a new draft to preserve the original CV context before exporting.")
             if heading:
                 allowed.add(heading[1])
-            allowed.update(line for _, line in span)
+            allowed.update(line for _, line in [*lead, *span])
         if any(line not in allowed for line in draft["selected"]):
             raise ValueError("Create and review a new draft to preserve the original CV context before exporting.")
         db.execute("INSERT INTO application_exports(draft_id, exported_at) VALUES (?, ?)", (draft_id, timestamp()))

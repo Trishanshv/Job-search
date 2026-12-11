@@ -267,3 +267,15 @@ def test_previously_reviewed_unsafe_draft_cannot_export_without_regeneration(app
     assert "Kubernetes in production" not in exported
     assert "Built a Python API" in exported
     assert get_cv(store)["original"] == cv
+
+
+def test_selected_work_bullet_keeps_unpunctuated_employer_attribution(application_workspace):
+    store, job_id = application_workspace
+    employer = "Coastal Widgets — Quality Analyst"
+    claim = "- Built Python APIs for a QA report."
+    cv = f"Applicant\nExperience:\n{employer}\n{claim}\nProjects:\nBuilt a Python API for coursework."
+    save_cv(store, cv)
+    draft = get_draft(store, job_id, create_draft(store, job_id))
+    assert draft["original"] == cv
+    if claim in draft["selected"]:
+        assert draft["selected"][draft["selected"].index(claim) - 1] == employer
