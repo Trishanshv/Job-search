@@ -46,7 +46,7 @@ Six targeted upstream tests passed in the local checkout, covering deduplication
 
 ## Plan re-check
 
-The [upstream audit and implementation plan](docs/upstream-audit.md) records the 11 December comparison, confirmed bugs, and the files and checks for the next update.
+The [upstream audit and implementation plan](docs/upstream-audit.md) records the 11 December comparison and confirmed bugs. The [phased upgrade plan](#next-update--upstream-upgrade-plan) below tracks implementation order, dependencies and exit checks.
 
 - **Build the daily workflow before widening coverage.** Phase 1 uses a pasted listing and one employer feed to prove intake, deduplication, shortlisting and application history. Phase 2 adds core sources. JobOps, mailbox integration and broader Scout crawling can follow the first quiet alert test if account setup or live-source verification takes longer.
 - **Keep one app in charge of state.** SQLite owns postings, source observations, alert delivery and application history. A source reports facts about a posting. User actions record application stages. Model analysis and mailbox signals produce suggestions. This also keeps the app usable when JobOps, Gmail or Ollama is unavailable.
@@ -213,6 +213,97 @@ The laptop has an RTX 4050 with **6,141 MiB VRAM**, **15.7 GiB RAM** and an i5-1
 - [ ] Test a full laptop-off interval, source outages and handoff back to the local inbox. Assign each source to one active polling worker to avoid duplicate alerts.
 
 **Exit check.** A seeded posting triggers an alert while the laptop is off and appears once in the dashboard when the laptop comes back online.
+
+## Next update — Upstream upgrade plan
+
+Added 11 December 2026 (IST). The goal is to find more verified India and India-remote internships and entry-level jobs, deliver accurate alerts, and shorten the path from shortlist to a reviewed application. This section tracks the update using U0 through U7. The [upstream audit](docs/upstream-audit.md) contains the pinned sources, reuse terms, file and function references, and comparison protocol.
+
+| Update phase | Deliverable | Depends on | Status |
+| --- | --- | --- | --- |
+| U0 | Freeze the comparison baseline and prepare test data | Current Phase 6 pilot | Planned |
+| U1 | Fix the seven verified bugs and rehearse the database migration | U0 fixture setup | Planned |
+| U2 | Expand direct employer coverage and source evidence | U1 identity, eligibility and lifecycle fixes | Planned |
+| U3 | Connect JobOps discovery and add recruitment reply review | U1 identity and history fixes | Planned |
+| U4 | Build verified, editable CV and application packets | U1 CV context fix | Planned |
+| U5 | Scale the inbox, improve pilot measurement and add regression checks | Start after U1. Integrate and verify against U2–U4. | Planned |
+| U6 | Compare the upgrade, validate Windows rollout and release | U2–U5 and the frozen U0 pilot baseline | Planned |
+| U7 | Trial monitoring while the PC is off | U6 evidence that downtime costs relevant leads | Optional |
+
+### U0 — Establish the baseline
+
+- [ ] Record the current release commit, database schema, source registry, target role/location filters, polling interval and test environment. Use the seven-day Phase 6 observation window ending **17 December at 2:20 pm IST** as the baseline. Export the pilot report and record sample counts and any metrics with insufficient data.
+- [ ] Back up the workspace and verify a restore into a separate, paused SQLite database. Prepare synthetic CV and reply data and representative provider fixtures. Create a version 6 upgrade fixture with postings, aliases, drafts, stage history, follow-ups and alerts.
+- [ ] Record the 115-test Edge-enabled audit baseline and pair each open issue with a failing reproduction in the relevant test file during U1. Develop and test on isolated data while the live pilot completes.
+
+**Exit check.** The baseline names the code revision, scope, measurements and denominators. The restored workspace and fixture preserve history and can be used to repeat the comparison. U1 fixture work can proceed while the current pilot collects results.
+
+### U1 — Fix correctness before expanding coverage
+
+| Order | Work and implementation files | Required regression |
+| --- | --- | --- |
+| 1 | Fix exact Lever hosted/apply aliasing and verify Ashby variants. Plan the observation and alias migration together in [models.py](job_search/models.py) `posting_key` and [db.py](job_search/db.py) `_save`/`posting_aliases`. [Issue #6](https://github.com/Trishanshv/Job-search/issues/6) | Same verified role retains its job ID and history through rescan. Distinct IDs remain distinct. Upgrading split records preserves stages, drafts, follow-ups and alert history. |
+| 2 | Retain location evidence per source and resolve contradictory evidence in [db.py](job_search/db.py) `record_scan` and [matching.py](job_search/matching.py) `assess`. Add rules for explicit geography, required education and mandatory versus preferred experience. [Issues #2](https://github.com/Trishanshv/Job-search/issues/2) · [#7](https://github.com/Trishanshv/Job-search/issues/7) | Scan order gives the same outcome. Vague cross-posts preserve verified India evidence. Explicit exclusions stay out of alerts, and unclear evidence is visible in Review. |
+| 3 | Re-evaluate recently discovered jobs when they first qualify and share deadline rules across [db.py](job_search/db.py), [monitor.py](job_search/monitor.py), [matching.py](job_search/matching.py) and [applications.py](job_search/applications.py) `upcoming`. [Issues #1](https://github.com/Trishanshv/Job-search/issues/1) · [#3](https://github.com/Trishanshv/Job-search/issues/3) | Review → Match queues exactly once. Historical baselines stay quiet, expired jobs stay out of alerts, and closed jobs leave the deadline view while user follow-ups remain. Date-only deadlines are inclusive in IST. |
+| 4 | Distinguish confirmed-empty, partial, failed and abnormal-drop scans in [discovery.py](job_search/discovery.py) `Scan`/`fetch_source` and [db.py](job_search/db.py), then show the status in [views.py](job_search/views.py). [Issue #5](https://github.com/Trishanshv/Job-search/issues/5) | Verified repeated empty results can close stale jobs. Incomplete or suspicious results leave closure unconfirmed. A later sighting restores availability and preserves history. |
+| 5 | Keep section, attribution and negation with selected CV lines in [applications.py](job_search/applications.py) `_select` and the normal create/review/export path. [Issue #4](https://github.com/Trishanshv/Job-search/issues/4) | Unpunctuated headings and wrapped lines preserve qualifying context or are omitted. The original CV and review history survive export. |
+
+**Test suites.** [Store](tests/test_store.py) · [Source tracking](tests/test_source_tracking.py) · [Monitor](tests/test_monitor.py) · [Matching](tests/test_matching.py) · [Applications](tests/test_applications.py) · [Dashboard HTTP](tests/test_web.py).
+
+**Exit check.** All seven reproductions pass through the affected workflows. An upgrade and rollback rehearsal preserves linked records in a disposable workspace. Reference the verified fix commits and regression evidence in the GitHub issues.
+
+### U2 — Expand direct employer coverage
+
+- [ ] Trial Workday first on two or three independently verified employer boards with India openings. Add provider validation and source scheduling in [discovery.py](job_search/discovery.py), normalization near [coverage.py](job_search/coverage.py), and source status in [db.py](job_search/db.py) and [views.py](job_search/views.py). Use independent fixtures for pagination, mixed geography, duplicate IDs, explicit zero, throttling and partial responses.
+- [ ] Rank Eightfold, Oracle HCM, Phenom, Darwinbox and Keka by incremental verified leads and source reliability. Promote candidates that add useful reach or fallback coverage in the trial. The India Tech Internships Tracker is a design reference for employer collection and health monitoring. Use independently identified employers, implementation and fixtures. [Internship Tracker reuse boundary](docs/upstream-audit.md#upstream-revisions-and-reuse)
+- [ ] Add curated public career roots using Scout’s ATS fingerprinting, then JobPosting JSON-LD and a bounded sitemap fallback. Reuse the normalized posting interface and retain source, observed time and evidence. Respect source rules and fetch limits. Use fallback results as sightings unless they meet the direct-feed completeness checks. Trial browser rendering only where earlier paths leave a documented coverage gap. [Scout adapter reference](docs/upstream-audit.md#2-expand-employer-coverage-and-provenance)
+- [ ] Extend [models.py](job_search/models.py), [matching.py](job_search/matching.py) and job detail with quoted evidence for graduation year, experience, internship length and conversion language. Keep uncertain eligibility visible for review.
+
+**Exit check.** [Discovery](tests/test_discovery.py), [coverage](tests/test_coverage.py) and source lifecycle tests pass. A live trial records official URLs, source health and incremental eligible leads after deduplication. Enable only verified adapters on the default configuration.
+
+### U3 — Connect JobOps and improve application tracking
+
+- [ ] Verify the local JobOps service and its authenticated list/detail API against the installed version. Bound the response size and handle unavailable service, expired credentials and revised payloads. Keep pasted JSON as a usable import path. Extend [coverage.py](job_search/coverage.py) `jobops_rows` and the import route or CLI. Preserve upstream IDs and import provenance in [db.py](job_search/db.py). [JobOps API and license boundary](docs/upstream-audit.md#3-connect-jobops-and-improve-tracking)
+- [ ] Compare JobOps aggregator leads with direct employer sources using the same filters and canonical identity. Keep local stages, evidence and alert state when a job is reimported. Aggregator omissions supply no closure evidence.
+- [ ] Add a separate recruitment-reply review queue in [db.py](job_search/db.py), [web.py](job_search/web.py) and [views.py](job_search/views.py). Start with pasted or imported messages. Show candidate jobs and the proposed stage. Apply accepted changes through `set_stage` and keep the decision in history. Consider opt-in Gmail connection after the import workflow passes.
+
+**Exit check.** Reimports stay idempotent and provider failures preserve existing records. Fixture and HTTP tests cover duplicate replies, two applications at one employer, ambiguous matches, and out-of-order events. Only a confirmed review changes the stage. Enable the bridge after the live API and an eligible lead sample are verified.
+
+### U4 — Build a verified application packet
+
+- [ ] Add structured CV entries with references back to verified source spans, original revision and employer/project. Use the Career Ops payload and fact checks as the adaptation points for claims and attribution. Update [applications.py](job_search/applications.py), [db.py](job_search/db.py), [fit.py](job_search/fit.py) and [fit_worker.py](job_search/fit_worker.py). [Career Ops reuse and renderer references](docs/upstream-audit.md#4-improve-the-application-packet)
+- [ ] Add editable answers for user-provided questions, outreach drafts, interview prep and follow-up suggestions. Record edits as a new version or require renewed review before export. Keep the existing review, download and manual submission workflow in [web.py](job_search/web.py) and [views.py](job_search/views.py).
+- [ ] Prototype one accessible, text-selectable ATS-friendly PDF layout after the validator passes. Retain text export and keep the verified manual workflow available when Ollama is offline. Verify the PDF's reading order, headings, line breaks and links with synthetic fixtures on Windows.
+
+**Exit check.** Application and Edge tests cover CV → draft → edit → review → export and follow-up. A blind review of 12 paired example packets compares time to approval, answer coverage, extracted PDF text and claim attribution. Enable rewritten bullets by default only after the trial shows time saved and zero unsupported claims in the reviewed sample.
+
+### U5 — Scale the workspace and improve measurement
+
+- [ ] Measure inbox latency and filter behavior with 1,000 and 10,000 synthetic jobs. Add stable pagination and indexed filters/search where the measurements show a need. Edit [db.py](job_search/db.py) `list_jobs` and the inbox route in [web.py](job_search/web.py), then verify [matching.py](job_search/matching.py) behavior for saved filters and [views.py](job_search/views.py) on desktop and mobile.
+- [ ] Extend [pilot.py](job_search/pilot.py), source observations and monitor reporting to measure first discovery, second-source coverage, provider acknowledgment and observed device delivery separately. Track median and P90 latency with sample counts, false closures, verified misses, duplicate pushes and offline gaps. Keep the older pilot results readable using their original definitions.
+- [ ] Automate credential-free tests for provider fixtures, migrations and backup/restore on supported Python versions. Extend [test_browser.py](tests/test_browser.py) for searching, reviewing and exporting. Exercise windowless task installation in a temporary Windows workspace using [Install-Monitor.ps1](scripts/Install-Monitor.ps1).
+
+**Exit check.** Filtering and pagination preserve saved searches and application history at both sample volumes. Upgrade measurement reports contain enough data to distinguish an unmeasured result from zero. Discovery and alerts work when the model, a source or an optional connector is unavailable.
+
+### U6 — Compare the upgrade and release
+
+- [ ] Run a seven-day side-by-side or matched-window comparison with the same filters, polling cadence and review rules. Use isolated test delivery for the comparison worker. Record verified unique leads and misses, source failures, duplicate/expired alerts, and discovery-to-device latency where observed. Review application time and accuracy alongside coverage and alert quality. [Comparison protocol](docs/upstream-audit.md#comparison-protocol)
+- [ ] Validate the release on a restored database and then the existing Windows setup. Verify the silent installer is repeatable, the worker recovers after sleep and reboot, phone and desktop delivery open the posting, and the app remains usable with Ollama offline. Check backup integrity and rehearse rollback before updating the live workspace.
+- [ ] Record the release decision, source list, feature defaults, benchmark results and any open issues. Enable upgraded sources and drafting only where they meet their checks. Update the README setup instructions and tag the tested release.
+
+**Exit check.** Release review demonstrates that coverage or effort improves without regressing alert correctness or CV accuracy. The rollout and rollback steps have been exercised. After the release passes, publish the tested commits and tag.
+
+### U7 — Optional off-PC monitoring
+
+- [ ] Use U6 downtime and verified missed-lead data to decide whether an always-on worker is worth running. Reuse the existing Phase 7 scope if it is justified.
+- [ ] Assign one polling and delivery owner per source. Keep cloud data limited to public posting and delivery state. Verify PC-off alert delivery, reconnection and reconciliation into one local inbox with no repeat alerts.
+
+**Exit check.** A full PC-off trial adds measurable coverage and syncs each posting once when the PC returns.
+
+### Checkpoint routine
+
+1. Reproduce the target behavior and add focused unit tests before each feature commit. Run the relevant integration checks where a change crosses SQLite, a source adapter, the dashboard or ntfy.
+2. Keep implementation, test verification and bug review separate. Include an Edge run for UI changes and a Windows task rehearsal for monitor changes. Record commands, results, sample counts and any live checks still pending.
+3. Commit each verified feature. At each phase exit, record the results and issue links here and push the tested checkpoint to GitHub. Close a bug issue after the fix and its regression evidence are on GitHub.
 
 ## Decisions to record as we build
 
