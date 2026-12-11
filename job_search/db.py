@@ -442,7 +442,7 @@ class Store:
                 db.execute("INSERT OR IGNORE INTO seen VALUES (?)", (job_id,))
                 if preferences is not None and job_id > previous_max:
                     job = dict(db.execute("SELECT * FROM jobs WHERE id = ?", (job_id,)).fetchone())
-                    relevant = bool(job["url"]) and assess(job, preferences).status == "match"
+                    relevant = bool(job["url"]) and assess(job, preferences, now=datetime.fromisoformat(now)).status == "match"
                     if pilot:
                         db.execute("INSERT OR IGNORE INTO pilot_observations VALUES (?, ?, ?, ?)",
                                    (job_id, source_id, now, int(relevant)))

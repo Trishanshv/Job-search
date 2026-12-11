@@ -95,7 +95,7 @@ def deliver_pending(store, now=None):
             store.update_alert(job_id, "pending", (now + timedelta(minutes=5)).isoformat(timespec="seconds"),
                                "Waiting for the next source check.", attempted=False)
             continue
-        if not job or job["archived"] or not job["url"] or assess(job, preferences).status != "match":
+        if not job or job["archived"] or not job["url"] or assess(job, preferences, now=now).status != "match":
             store.update_alert(job_id, "expired", due, "Posting closed or no longer matches.", attempted=False)
             continue
         try:

@@ -1,17 +1,16 @@
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime
 from html import escape
 import json
 import re
 
 from .db import JOB_COLUMNS, timestamp
+from .deadlines import IST, deadline_passed, local_deadline
 from .fit import context_key
 from .fit_worker import get_fit
 from .matching import assess
 
 
 MAX_CV = 30_000
-IST = timezone(timedelta(hours=5, minutes=30), "IST")
-DEADLINE_STAGES = {"saved", "preparing"}
 STOP_WORDS = set("about from with your have role this that work years experience skills using will their must build worked and the for".split())
 SECTION_NAMES = {"education", "experience", "work experience", "projects", "skills", "technical skills",
                  "certifications", "awards", "publications", "languages", "training"}
@@ -204,28 +203,23 @@ def list_followups(store, job_id):
                                                  ORDER BY completed_at IS NOT NULL, due, id""", (job_id,))]
 
 
-def _local_due(value):
-    try:
-        return date.fromisoformat(value).isoformat()
-    except (TypeError, ValueError):
-        try:
-            actual = datetime.fromisoformat(value)
-            return (actual.astimezone(IST) if actual.tzinfo else actual).date().isoformat()
-        except (TypeError, ValueError):
-            return None
-
-
-def upcoming(store):
+def upcoming(store, *, now=None):
+    now = now or datetime.now(IST)
     with store._connect() as db:
         rows = [dict(row) for row in db.execute("""
             SELECT 'followup' AS kind, f.id, f.job_id, f.due, f.note, j.title, j.company
             FROM application_followups f JOIN jobs j ON j.id = f.job_id
             WHERE f.completed_at IS NULL
         """)]
-        jobs = db.execute("""SELECT id, title, company, deadline, stage FROM jobs
-                             WHERE archived = 0 AND deadline <> '' AND stage <> 'new'""")
+        jobs = db.execute(f"""SELECT {JOB_COLUMNS} FROM jobs
+                              WHERE archived = 0 AND deadline <> '' AND stage IN ('saved', 'preparing')""")
         for job in jobs:
-            if job["stage"] in DEADLINE_STAGES and (due := _local_due(job["deadline"])):
-                rows.append({"kind": "deadline", "id": None, "job_id": job["id"], "due": due,
+            if job["listing_state"] != "closed" and not deadline_passed(job["deadline"], now):
+                due = local_deadline(job["deadline"])
+                if due is None:
+                    continue
+                if isinstance(due, datetime):
+                    due = due.date()
+                rows.append({"kind": "deadline", "id": None, "job_id": job["id"], "due": due.isoformat(),
                              "note": "Application deadline", "title": job["title"], "company": job["company"]})
     return sorted(rows, key=lambda row: (row["due"], row["kind"], row["job_id"], row["id"] or 0))

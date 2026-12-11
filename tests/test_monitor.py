@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 import io
 import json
@@ -285,3 +286,39 @@ def test_cold_source_crosspost_cannot_hide_alert_from_warmed_source(tmp_path, mo
     assert alert["status"] == "sent"
     assert len(sent) == 1
     assert sent[0][3].split("&", 1)[0] == url
+
+
+
+def test_ist_date_only_deadline_remains_actionable_through_its_last_minute(tmp_path, monkeypatch):
+    store, source, source_id = start_monitor(tmp_path)
+    instant = datetime(2026, 12, 11, 18, 28, tzinfo=timezone.utc)
+    monkeypatch.setattr("job_search.db.timestamp", lambda: instant.isoformat(timespec="seconds"))
+    baseline = vacancy(source, "baseline")
+    store.record_scan(source_id, Scan([baseline]))
+    eligible = replace(vacancy(source, "eligible"), deadline="2026-12-11")
+    expired = replace(vacancy(source, "expired"), deadline="2026-12-10")
+    store.record_scan(source_id, Scan([baseline, eligible, expired]))
+    ids = {row["external_id"]: row["id"] for row in store.list_jobs()}
+    assert [alert["job_id"] for alert in store.outbox()] == [ids["eligible"]]
+
+    calls = []
+    monkeypatch.setattr("job_search.monitor.publish", lambda *args: calls.append(args) or "fixture-id")
+    deliver_pending(store, now=instant + timedelta(minutes=1))
+    assert [call[3] for call in calls] == [eligible.url]
+
+
+def test_timezone_deadline_can_expire_between_scan_and_push(tmp_path, monkeypatch):
+    store, source, source_id = start_monitor(tmp_path)
+    instant = datetime(2026, 12, 11, 8, tzinfo=timezone.utc)
+    monkeypatch.setattr("job_search.db.timestamp", lambda: instant.isoformat(timespec="seconds"))
+    baseline = vacancy(source, "baseline")
+    store.record_scan(source_id, Scan([baseline]))
+    closing = replace(vacancy(source, "closing"), deadline="2026-12-11T13:35:00+05:30")
+    store.record_scan(source_id, Scan([baseline, closing]))
+    assert store.outbox()[0]["status"] == "pending"
+
+    calls = []
+    monkeypatch.setattr("job_search.monitor.publish", lambda *args: calls.append(args) or "fixture-id")
+    deliver_pending(store, now=instant + timedelta(minutes=6))
+    assert store.outbox()[0]["status"] == "expired"
+    assert calls == []

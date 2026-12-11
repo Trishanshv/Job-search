@@ -1,7 +1,9 @@
 from dataclasses import dataclass
+from datetime import datetime, timezone
 from difflib import SequenceMatcher
 import re
 
+from .deadlines import deadline_passed
 from .models import job_kind
 
 
@@ -75,9 +77,11 @@ def _location_status(location, preferences):
     return "exclude"
 
 
-def assess(job, preferences):
+def assess(job, preferences, *, now=None):
     if job.get("listing_state") == "closed":
         return Assessment("exclude", "The posting was absent from two complete scans of each known source.")
+    if job.get("deadline") and deadline_passed(job["deadline"], now or datetime.now(timezone.utc)):
+        return Assessment("exclude", "The stated application deadline has passed.")
     title, location = job["title"], job["location"]
     description = job.get("description", "")
     targets = _targets(preferences["roles"])
