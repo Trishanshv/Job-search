@@ -16,6 +16,13 @@ SECTION_NAMES = {"education", "experience", "work experience", "projects", "skil
                  "certifications", "awards", "publications", "languages", "training"}
 NON_CLAIMS = re.compile(r"\b(?:no\b|not\b|never\b|without\b|aspirations?|study goals?|goals?|"
                         r"wish(?:list)?|plan(?:ned|s)?|learning targets?|future|to learn)\b", re.I)
+NON_CLAIM_HEADING = re.compile(
+    r"^(?:no\b|not\b|never\b|without\b|aspirations?\b|(?:(?:study|learning)\s+)?goals?\b|"
+    r"wish(?:list)?\b|learning targets?\b|future\b|to learn\b)", re.I
+)
+NON_CLAIM_TEXT = re.compile(r"\b(?:no|not|never|without|unfamiliar|(?:plan|plans|planned) to|to learn)\b", re.I)
+BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
+CONTACT = re.compile(r"@|linkedin\.com|github\.com|\+\d", re.I)
 
 
 def get_cv(store):
@@ -40,29 +47,61 @@ def _tokens(text):
     return set(re.findall(r"\b\w[\w+#.-]*", text.casefold())) - STOP_WORDS
 
 
+def _cv_spans(original):
+    rows = list(enumerate(original.splitlines()))
+    first = next((index for index, line in rows if line.strip()), len(rows))
+    header = []
+    if first < len(rows) and not NON_CLAIMS.search(rows[first][1]):
+        header.append(rows[first])
+        first_contact = first + 1
+        for row in rows[first_contact:first_contact + 3]:
+            if not CONTACT.search(row[1]) or NON_CLAIMS.search(row[1]):
+                break
+            header.append(row)
+    spans = []
+    heading = None
+    span = []
+    for index, line in rows[first + len(header):]:
+        label = line.strip().strip("# ").rstrip(":").casefold()
+        is_bullet = bool(BULLET.match(line))
+        is_heading = not is_bullet and (
+            line.rstrip().endswith(":") or label in SECTION_NAMES or line.lstrip().startswith("#")
+            or bool(NON_CLAIM_HEADING.match(label))
+        )
+        if not label or is_bullet or is_heading:
+            if span:
+                spans.append((heading, span))
+                span = []
+        if is_heading:
+            heading = (index, line)
+        elif label:
+            span.append((index, line))
+    if span:
+        spans.append((heading, span))
+    return header, [
+        (heading, span) for heading, span in spans
+        if not (heading and NON_CLAIMS.search(heading[1]))
+        and not NON_CLAIM_TEXT.search(" ".join(line for _, line in span))
+    ]
+
+
 def _select(original, job, skills):
     keywords = _tokens(job["title"] + " " + job["description"][:12_000])
     important = set().union(*(_tokens(skill["value"]) for skill in skills))
-    rows = [(i, line) for i, line in enumerate(original.splitlines()) if line.strip()]
+    header, spans = _cv_spans(original)
     candidates = []
-    heading = None
-    for index, line in rows:
-        label = line.strip().strip("# ").rstrip(":").casefold()
-        if line.rstrip().endswith(":") or label in SECTION_NAMES or (
-                line.lstrip().startswith("#") and index != rows[0][0]):
-            heading = (index, label)
-            continue
-        if heading and NON_CLAIMS.search(heading[1]):
-            continue
-        words = _tokens(line)
-        candidates.append((index, 3 * len(words & important) + len(words & keywords),
-                           heading[0] if heading else None))
-    ranked = sorted((row for row in candidates if row[1] > 0), key=lambda row: (-row[1], row[0]))[:8]
-    indices = {i for index, _, context in ranked for i in (index, context) if i is not None}
-    if rows:
-        indices.add(rows[0][0])
-        indices.update(i for i, line in rows[:4] if re.search(r"@|linkedin\.com|github\.com|\+\d", line, re.I))
-    return list(dict.fromkeys(line for i, line in rows if i in indices))
+    for heading, span in spans:
+        words = _tokens(" ".join(line for _, line in span))
+        score = 3 * len(words & important) + len(words & keywords)
+        if score:
+            candidates.append((score, heading, span))
+    ranked = sorted(candidates, key=lambda row: -row[0])[:8]
+    selected = dict(header)
+    for _, heading, span in ranked:
+        if heading:
+            selected[heading[0]] = heading[1]
+        selected.update(span)
+    return [selected[index] for index in sorted(selected)]
 
 
 def _package(original, job, preferences, analysis):
@@ -161,6 +200,14 @@ def export_draft(store, job_id, draft_id, cv_only=False):
             raise LookupError("Application draft not found.")
         if not draft["reviewed_at"]:
             raise ValueError("Review the application draft before exporting.")
+        header, spans = _cv_spans(draft["original"])
+        allowed = {line for _, line in header}
+        for heading, span in spans:
+            if heading:
+                allowed.add(heading[1])
+            allowed.update(line for _, line in span)
+        if any(line not in allowed for line in draft["selected"]):
+            raise ValueError("Create and review a new draft to preserve the original CV context before exporting.")
         db.execute("INSERT INTO application_exports(draft_id, exported_at) VALUES (?, ?)", (draft_id, timestamp()))
         if cv_only:
             return "\n".join(draft["selected"]) + "\n"

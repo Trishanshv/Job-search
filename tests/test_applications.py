@@ -1,4 +1,5 @@
 from datetime import date, timedelta
+import json
 
 import pytest
 
@@ -14,6 +15,7 @@ from job_search.applications import (
     upcoming,
 )
 from job_search.db import Store
+from job_search.discovery import Scan, Source
 from job_search.models import Posting
 
 
@@ -174,3 +176,94 @@ def test_upcoming_keeps_overdue_open_followups_in_chronological_order(applicatio
     assert [action["due"] for action in actions] == [overdue, later, store.get_job(job_id)["deadline"]]
     assert actions[0]["kind"] == "followup"
     assert actions[0]["note"] == "Overdue action"
+
+
+def test_unpunctuated_cv_heading_never_separates_skill_from_qualifier(application_workspace):
+    store, job_id = application_workspace
+    cv = (
+        "Applicant\nNo professional experience with\nKubernetes in production\n"
+        "Learning goals\nProduction Kubernetes deployment\nProjects:\nBuilt a Python API"
+    )
+    save_cv(store, cv)
+    draft = get_draft(store, job_id, create_draft(store, job_id))
+    assert draft["original"] == cv
+    assert "Built a Python API" in draft["selected"]
+    for skill, qualifier in (
+        ("Kubernetes in production", "No professional experience with"),
+        ("Production Kubernetes deployment", "Learning goals"),
+    ):
+        if skill in draft["selected"]:
+            assert draft["selected"][draft["selected"].index(skill) - 1] == qualifier
+    review_draft(store, job_id, draft["id"])
+    export = export_draft(store, job_id, draft["id"], cv_only=True)
+    assert "Built a Python API" in export
+    assert get_cv(store)["original"] == cv
+
+
+def test_wrapped_cv_negation_is_preserved_or_omitted(application_workspace):
+    store, job_id = application_workspace
+    cv = "Applicant\nExperience:\nI have not used\nKubernetes in production.\nProjects:\nBuilt a Python API"
+    save_cv(store, cv)
+    draft = get_draft(store, job_id, create_draft(store, job_id))
+    assert "Built a Python API" in draft["selected"]
+    if "Kubernetes in production." in draft["selected"]:
+        assert draft["selected"][draft["selected"].index("Kubernetes in production.") - 1] == "I have not used"
+
+
+def test_confirmed_closure_hides_deadline_but_retains_followup_and_can_reopen(tmp_path):
+    store = Store(tmp_path / "workspace.sqlite3")
+    store.initialize()
+    source = Source("greenhouse", "fixture-deadlines", "Example Labs")
+    source_id = store.save_source(source)
+    due = (date.today() + timedelta(days=5)).isoformat()
+    job = Posting("Backend Software Engineer Intern", source.company,
+                  "https://example.com/careers?jobId=15", location="Pune, India",
+                  source=source.key, external_id="15", deadline=due, job_type="internship")
+    other = Posting("Backend Engineer", source.company,
+                    "https://example.com/careers?jobId=16", location="Pune, India",
+                    source=source.key, external_id="16")
+    store.record_scan(source_id, Scan([job, other]))
+    job_id = next(row["id"] for row in store.list_jobs() if row["external_id"] == "15")
+    store.set_stage(job_id, "saved", "Shortlisted from board")
+    add_followup(store, job_id, due, "Personal follow-up")
+    assert {row["kind"] for row in upcoming(store) if row["job_id"] == job_id} == {"deadline", "followup"}
+
+    store.record_scan(source_id, Scan([other]))
+    assert store.get_job(job_id)["listing_state"] == "possibly_closed"
+    assert "deadline" in {row["kind"] for row in upcoming(store) if row["job_id"] == job_id}
+    store.record_scan(source_id, Scan([other]))
+    assert store.get_job(job_id)["listing_state"] == "closed"
+    assert {row["kind"] for row in upcoming(store) if row["job_id"] == job_id} == {"followup"}
+    assert store.stage_history(job_id)[0]["note"] == "Shortlisted from board"
+
+    store.record_scan(source_id, Scan([job, other]))
+    assert store.get_job(job_id)["listing_state"] == "open"
+    assert {row["kind"] for row in upcoming(store) if row["job_id"] == job_id} == {"deadline", "followup"}
+
+
+def test_previously_reviewed_unsafe_draft_cannot_export_without_regeneration(application_workspace):
+    store, job_id = application_workspace
+    cv = "Applicant\nNo professional experience with\nKubernetes in production\nProjects:\nBuilt a Python API"
+    save_cv(store, cv)
+    prior_draft = create_draft(store, job_id)
+    review_draft(store, job_id, prior_draft)
+    with store._connect() as db:
+        snapshot = json.loads(db.execute(
+            "SELECT snapshot FROM application_drafts WHERE id = ?", (prior_draft,)
+        ).fetchone()[0])
+        snapshot["selected"] = ["Applicant", "Kubernetes in production"]
+        db.execute("UPDATE application_drafts SET snapshot = ? WHERE id = ?",
+                   (json.dumps(snapshot), prior_draft))
+
+    assert get_draft(store, job_id, prior_draft)["reviewed_at"]
+    with pytest.raises(ValueError):
+        export_draft(store, job_id, prior_draft)
+    current = create_draft(store, job_id)
+    assert current != prior_draft
+    with pytest.raises(ValueError):
+        export_draft(store, job_id, current)
+    review_draft(store, job_id, current)
+    exported = export_draft(store, job_id, current, cv_only=True)
+    assert "Kubernetes in production" not in exported
+    assert "Built a Python API" in exported
+    assert get_cv(store)["original"] == cv
