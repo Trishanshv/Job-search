@@ -16,6 +16,7 @@ SCHEMA_VERSION = 6
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
+VERIFYING_SOURCE_DROP = "Verifying an unusually large drop in the number of postings."
 SCHEMA = """
 CREATE TABLE jobs (
     id INTEGER PRIMARY KEY,
@@ -413,11 +414,30 @@ class Store:
     def record_scan(self, source_id: int, scan: Scan) -> int:
         source = self.get_source(source_id)
         batch = [replace(posting, source=source.key, company=source.company).validated() for posting in scan.postings]
-        complete = (scan.complete and bool(batch) and all(posting.external_id.strip() for posting in batch)
-                    and len({posting.external_id for posting in batch}) == len(batch))
+        if batch:
+            complete = (scan.complete and all(posting.external_id.strip() for posting in batch)
+                        and len({posting.external_id for posting in batch}) == len(batch))
+        else:
+            complete = scan.complete and scan.confirmed_empty and not scan.unlisted_ids
         with self._connect() as db:
             db.execute("BEGIN IMMEDIATE")
             now = timestamp()
+            message = scan.message
+            if complete and batch:
+                recent = db.execute(
+                    "SELECT status, count, message FROM source_runs WHERE source_id = ? ORDER BY id DESC LIMIT 1",
+                    (source_id,),
+                ).fetchone()
+                previous = db.execute(
+                    "SELECT count FROM source_runs WHERE source_id = ? AND status = 'complete' ORDER BY id DESC LIMIT 1",
+                    (source_id,),
+                ).fetchone()
+                if previous and previous["count"] >= 10 and len(batch) * 3 < previous["count"] and not (
+                    recent["status"] == "partial" and recent["message"] == VERIFYING_SOURCE_DROP
+                    and recent["count"] == len(batch)
+                ):
+                    complete = False
+                    message = VERIFYING_SOURCE_DROP
             watching = db.execute("SELECT 1 FROM monitor_settings WHERE id = 1 AND enabled = 1 AND topic != ''").fetchone()
             baselined = watching and db.execute("SELECT 1 FROM alert_baselines WHERE source_id = ?", (source_id,)).fetchone()
             pilot = db.execute("SELECT 1 FROM pilot_window WHERE start_at <= ? AND ? < end_at", (now, now)).fetchone()
@@ -427,7 +447,7 @@ class Store:
                 """INSERT INTO source_runs(source_id, status, count, message, checked_at)
                    VALUES (?, ?, ?, ?, ?) RETURNING id""",
                 (source_id, "complete" if complete else "partial", len(batch),
-                 scan.message or ("" if complete else "Unable to verify a complete board."), now),
+                 message or ("" if complete else "Unable to verify a complete board."), now),
             ).fetchone()[0]
             db.execute("CREATE TEMP TABLE seen (job_id INTEGER PRIMARY KEY)")
             for posting in batch:

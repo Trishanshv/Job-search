@@ -3,7 +3,7 @@ import sqlite3
 from pathlib import Path
 
 from job_search.db import Store
-from job_search.discovery import Scan, Source
+from job_search.discovery import Scan, Source, fetch_source
 from job_search.models import Posting
 
 
@@ -135,3 +135,50 @@ def test_explicit_unlisted_sighting_does_not_imply_a_closed_direct_link(tmp_path
         store.record_scan(source_id, Scan([vacancy(source, "43")], unlisted_ids=("42",)))
 
     assert store.get_job(job["id"])["listing_state"] == "open"
+
+
+def test_repeated_provider_confirmed_zero_can_close_and_then_reopen_a_posting(
+    tmp_path, board_payload, monkeypatch,
+):
+    store = Store(tmp_path / "workspace.sqlite")
+    store.initialize()
+    source = Source("greenhouse", "example", "Example Labs")
+    source_id = store.save_source(source)
+    monkeypatch.setattr("job_search.discovery.fetch_payload", lambda *args: board_payload)
+    store.record_scan(source_id, fetch_source(source))
+    job_id = next(job["id"] for job in store.list_jobs() if job["external_id"] == "12345")
+    store.set_stage(job_id, "interview", "Interview before board cleared")
+
+    zero = {"jobs": [], "meta": {"total": 0}}
+    monkeypatch.setattr("job_search.discovery.fetch_payload", lambda *args: zero)
+    store.record_scan(source_id, fetch_source(source))
+    assert store.get_job(job_id)["listing_state"] != "closed"
+    for _ in range(3):
+        store.record_scan(source_id, fetch_source(source))
+    assert store.get_job(job_id)["listing_state"] == "closed"
+    assert store.source_runs(source_id)[0]["status"] == "complete"
+
+    monkeypatch.setattr("job_search.discovery.fetch_payload", lambda *args: board_payload)
+    store.record_scan(source_id, fetch_source(source))
+    assert store.get_job(job_id)["listing_state"] == "open"
+    assert store.get_job(job_id)["stage"] == "interview"
+    assert store.stage_history(job_id)[0]["note"] == "Interview before board cleared"
+
+
+def test_abnormal_drop_does_not_immediately_establish_closure_evidence(tmp_path):
+    store = Store(tmp_path / "workspace.sqlite")
+    store.initialize()
+    source = Source("greenhouse", "example", "Example Labs")
+    source_id = store.save_source(source)
+    board = [vacancy(source, str(number)) for number in range(20)]
+    store.record_scan(source_id, Scan(board))
+    job_id = next(job["id"] for job in store.list_jobs() if job["external_id"] == "19")
+    store.set_stage(job_id, "applied", "Application submitted before drop")
+
+    store.record_scan(source_id, Scan(board[:1]))
+    assert store.get_job(job_id)["listing_state"] == "open"
+    assert store.source_runs(source_id)[0]["status"] != "complete"
+
+    store.record_scan(source_id, Scan(board))
+    assert store.get_job(job_id)["listing_state"] == "open"
+    assert store.get_job(job_id)["stage"] == "applied"

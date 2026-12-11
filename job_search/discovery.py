@@ -73,6 +73,7 @@ class Scan:
     complete: bool = True
     message: str = ""
     unlisted_ids: tuple[str, ...] = ()
+    confirmed_empty: bool = False
 
 
 def _strings(values):
@@ -176,8 +177,15 @@ def fetch_source(source: Source) -> Scan:
         if metadata is not None and not isinstance(metadata, dict):
             return Scan(jobs, False, "The board's reported total could not be read.")
         total = (metadata or {}).get("total")
-        complete = bool(jobs) and (total is None or total == len(jobs)) and len({job.external_id for job in jobs}) == len(jobs)
-        return Scan(jobs, complete, "" if complete else "The board returned an empty or incomplete list.")
+        confirmed_empty = not jobs and type(total) is int and total == 0
+        complete = confirmed_empty or (
+            bool(jobs) and (total is None or type(total) is int and total == len(jobs))
+            and len({job.external_id for job in jobs}) == len(jobs)
+        )
+        message = "The provider confirmed zero postings." if confirmed_empty else (
+            "" if complete else "The board returned an empty or incomplete list."
+        )
+        return Scan(jobs, complete, message, confirmed_empty=confirmed_empty)
     if source.provider == "ashby":
         host = "api.ashbyhq.com"
         data = fetch_payload(f"https://{host}/posting-api/job-board/{source.token}", host)
