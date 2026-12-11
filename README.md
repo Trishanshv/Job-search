@@ -95,6 +95,8 @@ The app will use Python collectors, SQLite and a dashboard served on localhost. 
 
 The [build tracker](tracker.md) defines the phases, exit checks and exact integration points for JobOps, Career Ops, Scout Engine, India Tech Internships Tracker and the original Windows monitor. It records which code can be adapted, which interfaces to call and which behaviors to use as design references.
 
+The [upstream audit and implementation plan](docs/upstream-audit.md) compares the four upstream projects, prioritizes fixes, and links file-level changes, regression tests and GitHub issues.
+
 ## Development workflow
 
 - Add unit tests while implementing each feature. Use fixtures for source payloads, deduplication, stage changes and retry behavior.

@@ -46,6 +46,8 @@ Six targeted upstream tests passed in the local checkout, covering deduplication
 
 ## Plan re-check
 
+The [upstream audit and implementation plan](docs/upstream-audit.md) records the 11 December comparison, confirmed bugs, and the files and checks for the next update.
+
 - **Build the daily workflow before widening coverage.** Phase 1 uses a pasted listing and one employer feed to prove intake, deduplication, shortlisting and application history. Phase 2 adds core sources. JobOps, mailbox integration and broader Scout crawling can follow the first quiet alert test if account setup or live-source verification takes longer.
 - **Keep one app in charge of state.** SQLite owns postings, source observations, alert delivery and application history. A source reports facts about a posting. User actions record application stages. Model analysis and mailbox signals produce suggestions. This also keeps the app usable when JobOps, Gmail or Ollama is unavailable.
 - **Separate discovery from alerting and model work.** Connectors return postings plus fetch status and whether the result is complete or partial. Persist observations and the notification queue before calling ntfy. Fast alerts use deterministic eligibility. Model calls run separately and can be benchmarked once intake and a minimal profile are available.
