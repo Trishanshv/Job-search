@@ -96,3 +96,38 @@ def test_saved_search_filters_keywords_role_type_and_fit_together():
         job_type="internship",
         fit="match",
     ) == [fits]
+
+
+
+@pytest.mark.parametrize(("location", "description", "expected"), [
+    ("Remote", "Only candidates in the United States may apply.", "exclude"),
+    ("Remote / India", "Only candidates in the United States may apply.", "review"),
+    ("Remote", "Only candidates based in India may apply.", "match"),
+    ("Remote", "Applicants may work remotely from anywhere in the world.", "match"),
+    ("Remote", "Remote eligibility varies by position and will be confirmed.", "review"),
+])
+def test_applicant_restrictions_in_posting_text_refine_remote_eligibility(location, description, expected):
+    assert assess(posting(location, description=description), PREFERENCES).status == expected
+
+
+def test_mandatory_experience_written_as_years_working_respects_target():
+    job = posting("Pune, India", title="Junior Software Engineer",
+                  description="Must have at least 5 years working as a backend developer.")
+    assert assess(job, PREFERENCES).status == "exclude"
+
+
+def test_preferred_qualification_heading_does_not_create_a_mandatory_experience_gate():
+    job = posting("Pune, India", title="Graduate Software Engineer",
+                  description="Required Qualifications\n- Programming fundamentals\n"
+                              "Preferred Qualifications\n- Familiarity with Linux and common developer workflows.\n"
+                              "- 5 years of experience with Python.")
+    assert assess(job, PREFERENCES).status == "match"
+
+
+@pytest.mark.parametrize("requirement", [
+    "Applicants must hold a PhD in Computer Science.",
+    "Only candidates graduating in 2027 may apply.",
+])
+def test_unverified_mandatory_degree_or_graduation_requirement_blocks_immediate_match(requirement):
+    result = assess(posting("Pune, India", description=requirement), PREFERENCES)
+    assert result.status != "match"

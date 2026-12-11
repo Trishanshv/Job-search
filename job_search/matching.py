@@ -14,20 +14,39 @@ INDIA = re.compile(
     r"maharashtra|tamil nadu|gujarat|haryana|rajasthan|andhra pradesh|uttar pradesh|west bengal|punjab|"
     r"odisha|goa|manipur|imphal)\b", re.I
 )
-REMOTE = re.compile(r"\b(?:remote|distributed|work from home|wfh)\b", re.I)
+REMOTE = re.compile(r"\b(?:remote(?:ly)?|distributed|work from home|wfh)\b", re.I)
 GLOBAL = re.compile(r"\b(?:worldwide|globally remote|remote globally|anywhere in the world)\b", re.I)
 FOREIGN = re.compile(r"\b(?:u\.?s\.?a?\.?|united states|u\.?k\.?|united kingdom|canada|europe|emea|"
                      r"australia|singapore|germany)\b", re.I)
 ONLY_FOREIGN = re.compile(r"\b(?:u\.?s\.?a?\.?|united states|u\.?k\.?|united kingdom|canada|europe|emea|"
                           r"australia|singapore|germany)\s+only\b", re.I)
+REMOTE_REQUIREMENT = re.compile(
+    r"\bonly\s+(?:applicants|candidates|people)\s+(?:(?:based|located|living)\s+)?in\s+"
+    r"([^!?\n]{1,75}?)\s+(?:may|can|are eligible to)\s+apply\b"
+    r"|\b(?:applicants|candidates|you)\s+must\s+(?:be\s+)?(?:based|located|live|reside)\s+in\s+"
+    r"((?:(?![.!?](?:\s|$))[^\n]){1,75})", re.I
+)
+REMOTE_WORLDWIDE = re.compile(r"\b(?:work|working|apply)\b[^.!?\n]{0,50}\b(?:anywhere in the world|worldwide)\b", re.I)
+PREFERRED_SECTION = re.compile(
+    r"^(?:preferred|optional|desirable)(?:\s+(?:qualifications|skills|experience|requirements))?$|"
+    r"^(?:nice[- ]to[- ]haves?|bonus(?: qualifications| skills)?)$", re.I
+)
+REQUIRED_SECTION = re.compile(
+    r"^(?:required(?: qualifications| skills| experience)?|minimum qualifications|mandatory requirements|"
+    r"basic qualifications|qualifications|requirements|responsibilities|about (?:the role|us)|what you.ll do)$", re.I
+)
+EDUCATION_GATE = re.compile(
+    r"\b(?:must|required|only)\b[^.!?\n]{0,65}\b(?:ph\.?d\.?|doctorate|graduat(?:ing|e)\s+(?:in|by)\s+20\d{2})\b"
+    r"|\b(?:ph\.?d\.?|doctorate)\b[^.!?\n]{0,50}\b(?:required|mandatory)\b", re.I
+)
 JUNIOR = re.compile(r"\b(?:entry[- ]level|junior|jr|new grad(?:uate)?s?|graduate|trainee|fresher|apprentice|"
                     r"early career|(?:engineer|developer|analyst|sde|swe)[ -](?:i|1))\b", re.I)
 SENIOR = re.compile(r"\b(?:senior|sr|staff|principal|lead|head of|manager|director|"
                     r"(?:engineer|developer|analyst|sde|swe)[ -](?:ii|iii|iv|[2-9]))\b", re.I)
 YEARS = re.compile(
-    r"(?<![\d.])(\d{1,2}(?:\.\d+)?)(?:\s*(?:–|—|-|to)\s*\d{1,2}(?:\.\d+)?)?\s*\+?\s*years?"
+    r"(?<![\d.])(\d{1,2}(?:\.\d+)?)(?:\s*(?:–|—|-|to)\s*\d{1,2}(?:\.\d+)?)?\s*\+?\s*(?:years?|yrs?\.?)"
     r"(?:\s+of)?\s*(?:(?:relevant|professional|industry|work|commercial|practical|software|engineering|"
-    r"hands.on|full.time)\s+){0,3}\s*(?:experience|exp\b)", re.I
+    r"hands.on|full.time)\s+){0,3}\s*(?:experience|exp\b|working\b)", re.I
 )
 ROLE_GROUPS = {
     "software engineering": r"software|backend|back.end|frontend|front.end|full.stack|sde|swe|"
@@ -77,6 +96,36 @@ def _location_status(location, preferences):
     return "exclude"
 
 
+def _remote_description_status(description, preferences):
+    reported = {match[1] or match[2] for match in REMOTE_REQUIREMENT.finditer(description)}
+    if suffix := ONLY_FOREIGN.search(description):
+        reported.add(suffix[0].rsplit(" ", 1)[0])
+    for country in FOREIGN.finditer(description):
+        if re.match(r"\s+(?:applicants|candidates)\s+only\b", description[country.end():], re.I):
+            reported.add(country[0])
+    if reported:
+        statuses = {_location_status("Remote / " + region, preferences) for region in reported}
+        return statuses.pop() if len(statuses) == 1 else "review"
+    if REMOTE_WORLDWIDE.search(description):
+        return _location_status("Remote worldwide", preferences)
+    return None
+
+
+def _required_description(description):
+    """Keep optional qualification sections out of mandatory requirement checks."""
+    required_lines = []
+    preferred = False
+    for line in description.splitlines():
+        heading = line.strip().lstrip("# ").rstrip(":")
+        if PREFERRED_SECTION.fullmatch(heading):
+            preferred = True
+        elif REQUIRED_SECTION.fullmatch(heading):
+            preferred = False
+        elif not preferred:
+            required_lines.append(line)
+    return "\n".join(required_lines)
+
+
 def assess(job, preferences, *, now=None):
     if job.get("listing_state") == "closed":
         return Assessment("exclude", "The posting was absent from two complete scans of each known source.")
@@ -93,14 +142,23 @@ def assess(job, preferences, *, now=None):
     if OTHER_FUNCTIONS.search(title) or not role:
         return Assessment("exclude", "The title does not match your target roles.")
     place = _location_status(location, preferences["locations"])
+    if REMOTE.search(location) or GLOBAL.search(location):
+        described_place = _remote_description_status(description, preferences["locations"])
+        if (place, described_place) in {("match", "exclude"), ("exclude", "match")}:
+            return Assessment("review", "The remote location and a country restriction in the description conflict.")
+        if described_place is not None and place == "review":
+            place = described_place
+        elif described_place == "review":
+            return Assessment("review", "Verify the applicant locations stated in the posting.")
     if place == "exclude":
         return Assessment("exclude", "The stated location is outside your preferences.")
-    if place == "match" and REMOTE.search(location) and ONLY_FOREIGN.search(description):
-        return Assessment("review", "The remote location and a country restriction in the description conflict.")
     if SENIOR.search(title) and not JUNIOR.search(title):
         return Assessment("exclude", "The title indicates a senior role.")
     if SENIOR.search(title) and JUNIOR.search(title):
         return Assessment("review", "The title contains both senior and early-career signals.")
+    description = _required_description(description)
+    if EDUCATION_GATE.search(description):
+        return Assessment("review", "Verify that you meet the stated degree or graduation requirement.")
     minimums = []
     for match in YEARS.finditer(description):
         before = description[max(0, match.start() - 32):match.start()]
