@@ -182,3 +182,18 @@ def test_abnormal_drop_does_not_immediately_establish_closure_evidence(tmp_path)
     store.record_scan(source_id, Scan(board))
     assert store.get_job(job_id)["listing_state"] == "open"
     assert store.get_job(job_id)["stage"] == "applied"
+
+
+def test_rotating_disjoint_small_inventories_cannot_confirm_abnormal_drop(tmp_path):
+    store = Store(tmp_path / "workspace.sqlite")
+    store.initialize()
+    source = Source("greenhouse", "example", "Example Labs")
+    source_id = store.save_source(source)
+    original = [vacancy(source, str(number)) for number in range(20)]
+    store.record_scan(source_id, Scan(original))
+    job_id = next(job["id"] for job in store.list_jobs() if job["external_id"] == "19")
+
+    for ids in (("101", "102"), ("103", "104"), ("105", "106")):
+        store.record_scan(source_id, Scan([vacancy(source, identity) for identity in ids]))
+        assert store.get_job(job_id)["listing_state"] == "open"
+        assert store.source_runs(source_id)[0]["status"] != "complete"

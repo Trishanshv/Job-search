@@ -13,6 +13,7 @@ from job_search.applications import (
     review_draft,
     save_cv,
     upcoming,
+    validate_draft_cv,
 )
 from job_search.db import Store
 from job_search.discovery import Scan, Source
@@ -200,6 +201,17 @@ def test_unpunctuated_cv_heading_never_separates_skill_from_qualifier(applicatio
     assert get_cv(store)["original"] == cv
 
 
+def test_repeated_bullets_need_each_employer_in_source_order():
+    first, second = "Coastal Widgets - Analyst", "Mountain Labs - Platform Engineer"
+    bullet = "- Built Python services."
+    selection = ["Applicant", "Experience:", first, bullet, second, bullet]
+    draft = {"original": "\n".join(selection), "selected": selection}
+    validate_draft_cv(draft)
+    draft["selected"] = [line for line in selection if line != second]
+    with pytest.raises(ValueError, match="original CV context"):
+        validate_draft_cv(draft)
+
+
 def test_wrapped_cv_negation_is_preserved_or_omitted(application_workspace):
     store, job_id = application_workspace
     cv = "Applicant\nExperience:\nI have not used\nKubernetes in production.\nProjects:\nBuilt a Python API"
@@ -279,3 +291,45 @@ def test_selected_work_bullet_keeps_unpunctuated_employer_attribution(applicatio
     assert draft["original"] == cv
     if claim in draft["selected"]:
         assert draft["selected"][draft["selected"].index(claim) - 1] == employer
+
+
+def test_adjacent_roles_keep_relevant_bullet_with_its_actual_employer(application_workspace):
+    store, job_id = application_workspace
+    employer = "Mountain Labs - Platform Engineer"
+    claim = "- Built Kubernetes tooling."
+    cv = (
+        "Applicant\nExperience:\nCoastal Widgets - Quality Analyst\n- Catalogued fixtures.\n"
+        f"{employer}\n{claim}"
+    )
+    save_cv(store, cv)
+    draft = get_draft(store, job_id, create_draft(store, job_id))
+
+    selected = draft["selected"]
+    assert claim in selected
+    assert selected[selected.index(claim) - 1] == employer
+    assert draft["original"] == cv
+
+
+def test_legacy_review_cannot_export_a_claim_missing_its_wrapped_qualifier(application_workspace):
+    store, job_id = application_workspace
+    claim = "- Built Python APIs."
+    qualifier = "  Classroom use only."
+    cv = f"Applicant\nProjects:\n{claim}\n{qualifier}"
+    save_cv(store, cv)
+    prior_id = create_draft(store, job_id)
+    review_draft(store, job_id, prior_id)
+    with store._connect() as db:
+        snapshot = json.loads(db.execute(
+            "SELECT snapshot FROM application_drafts WHERE id = ?", (prior_id,)
+        ).fetchone()[0])
+        snapshot["selected"] = ["Applicant", "Projects:", claim]
+        db.execute("UPDATE application_drafts SET snapshot = ? WHERE id = ?",
+                   (json.dumps(snapshot), prior_id))
+
+    with pytest.raises(ValueError):
+        export_draft(store, job_id, prior_id, cv_only=True)
+    current_id = create_draft(store, job_id)
+    assert current_id != prior_id
+    review_draft(store, job_id, current_id)
+    assert f"{claim}\n{qualifier}" in export_draft(store, job_id, current_id, cv_only=True)
+    assert get_cv(store)["original"] == cv

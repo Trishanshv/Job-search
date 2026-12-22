@@ -23,6 +23,7 @@ NON_CLAIM_HEADING = re.compile(
 NON_CLAIM_TEXT = re.compile(r"\b(?:no|not|never|without|unfamiliar|(?:plan|plans|planned) to|to learn)\b", re.I)
 BULLET = re.compile(r"^\s*(?:[-*•]|\d+[.)])\s+")
 CONTACT = re.compile(r"@|linkedin\.com|github\.com|\+\d", re.I)
+ROLE_ATTRIBUTION = re.compile(r"\S.*\s[-–—|]\s+\S.*|[A-Z][\w.'’-]*(?:\s+[A-Z][\w.'’-]*){1,5}")
 
 
 def get_cv(store):
@@ -69,6 +70,15 @@ def _cv_spans(original):
             line.rstrip().endswith(":") or label in SECTION_NAMES or line.lstrip().startswith("#")
             or bool(NON_CLAIM_HEADING.match(label))
         )
+        is_attribution = not is_bullet and not is_heading and index + 1 < len(rows) and (
+            line == line.lstrip() and bool(ROLE_ATTRIBUTION.fullmatch(line.rstrip())) and BULLET.match(rows[index + 1][1])
+        )
+        if is_attribution:
+            if span:
+                spans.append((heading, lead, span))
+                span = []
+            lead = [(index, line)]
+            continue
         if is_bullet and span and not lead and not BULLET.match(span[0][1]):
             lead, span = span, []
         elif not label or is_bullet or is_heading:
@@ -198,6 +208,28 @@ def _markdown(value):
     return re.sub(r"([\\`*_\[\]#|])", r"\\\1", escape(value, quote=False))
 
 
+def validate_draft_cv(draft):
+    """Match complete spans in source order, including repeated text under different employers."""
+    header, spans = _cv_spans(draft["original"])
+    selected = draft["selected"]
+    offset = 0
+    consumed = set()
+    matched = []
+    for _, line in header:
+        if offset < len(selected) and selected[offset] == line:
+            offset += 1
+    for index_in_cv, (heading, lead, span) in enumerate(spans):
+        context = ([heading] if heading else []) + lead + span
+        expected = [line for index, line in context if index not in consumed]
+        if expected and selected[offset:offset + len(expected)] == expected:
+            matched.append(index_in_cv)
+            consumed.update(index for index, _ in context)
+            offset += len(expected)
+    if offset != len(selected):
+        raise ValueError("Create and review a new draft to preserve the original CV context before exporting.")
+    return matched
+
+
 def export_draft(store, job_id, draft_id, cv_only=False):
     with store._connect() as db:
         db.execute("BEGIN IMMEDIATE")
@@ -206,17 +238,7 @@ def export_draft(store, job_id, draft_id, cv_only=False):
             raise LookupError("Application draft not found.")
         if not draft["reviewed_at"]:
             raise ValueError("Review the application draft before exporting.")
-        header, spans = _cv_spans(draft["original"])
-        allowed = {line for _, line in header}
-        selected = set(draft["selected"])
-        for heading, lead, span in spans:
-            if any(line in selected for _, line in span) and any(line not in selected for _, line in lead):
-                raise ValueError("Create and review a new draft to preserve the original CV context before exporting.")
-            if heading:
-                allowed.add(heading[1])
-            allowed.update(line for _, line in [*lead, *span])
-        if any(line not in allowed for line in draft["selected"]):
-            raise ValueError("Create and review a new draft to preserve the original CV context before exporting.")
+        validate_draft_cv(draft)
         db.execute("INSERT INTO application_exports(draft_id, exported_at) VALUES (?, ?)", (draft_id, timestamp()))
         if cv_only:
             return "\n".join(draft["selected"]) + "\n"

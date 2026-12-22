@@ -421,3 +421,64 @@ def test_stale_review_match_transition_does_not_send_a_new_alert(tmp_path, monke
     instant = current
     store.record_scan(source_id, Scan([old, replace(delayed, location="Remote / India")]))
     assert store.outbox() == []
+
+
+@pytest.mark.parametrize("secondary_first", [False, True])
+def test_two_indian_locations_keep_both_sightings_and_remain_eligible(
+    tmp_path, monkeypatch, secondary_first,
+):
+    store, primary, primary_id = start_monitor(tmp_path)
+    secondary = Source("lever", "example-cities", "Example Labs")
+    secondary_id = store.save_source(secondary)
+    store.record_scan(primary_id, Scan([vacancy(primary, "baseline-primary")]))
+    store.record_scan(secondary_id, Scan([vacancy(secondary, "baseline-secondary")]))
+    link = "https://example.com/careers?jobId=710"
+    pune = vacancy(primary, "primary", url=link, location="Pune, Maharashtra, India")
+    bengaluru = vacancy(secondary, "secondary", url=link, location="Bengaluru, Karnataka")
+    scans = [(primary_id, pune), (secondary_id, bengaluru)]
+    for source_id, posting in reversed(scans) if secondary_first else scans:
+        store.record_scan(source_id, Scan([posting]))
+
+    job, = [job for job in store.list_jobs() if job["url"] == link]
+    assert {source["location"] for source in store.job_sources(job["id"])} == {
+        pune.location, bengaluru.location,
+    }
+    assert assess(job, store.get_preferences()).status == "match"
+    sent = []
+    monkeypatch.setattr("job_search.monitor.publish", lambda *args: sent.append(args) or "fixture-id")
+    deliver_pending(store)
+    assert len(sent) == 1
+
+
+def test_pending_alert_survives_temporary_review_and_sends_after_correction(tmp_path, monkeypatch):
+    store, primary, primary_id = start_monitor(tmp_path)
+    secondary = Source("lever", "example-delayed-correction", "Example Labs")
+    secondary_id = store.save_source(secondary)
+    instant = datetime.now(timezone.utc).replace(microsecond=0)
+    monkeypatch.setattr("job_search.db.timestamp", lambda: instant.isoformat(timespec="seconds"))
+    store.record_scan(primary_id, Scan([vacancy(primary, "baseline-primary")]))
+    store.record_scan(secondary_id, Scan([vacancy(secondary, "baseline-secondary")]))
+    link = "https://example.com/careers?jobId=713"
+    india = vacancy(primary, "primary", url=link, location="Remote / India")
+    disputed = vacancy(secondary, "secondary", url=link, location="Remote / United States only")
+    store.record_scan(primary_id, Scan([india]))
+    store.record_scan(secondary_id, Scan([disputed]))
+    job, = [job for job in store.list_jobs() if job["url"] == link]
+    assert assess(job, store.get_preferences()).status == "review"
+
+    sent = []
+    monkeypatch.setattr("job_search.monitor.publish", lambda *args: sent.append(args) or "fixture-id")
+    deliver_pending(store, now=instant)
+    alert, = store.outbox()
+    assert alert["status"] == "pending"
+    assert sent == []
+    retry_at = datetime.fromisoformat(alert["next_at"])
+    assert retry_at > instant
+
+    instant += timedelta(seconds=1)
+    store.record_scan(secondary_id, Scan([replace(disputed, location="Remote / India")]))
+    assert assess(store.get_job(job["id"]), store.get_preferences()).status == "match"
+    deliver_pending(store, now=retry_at)
+    deliver_pending(store, now=retry_at + timedelta(seconds=1))
+    assert [call[3] for call in sent] == [link]
+    assert [alert["status"] for alert in store.outbox()] == ["sent"]

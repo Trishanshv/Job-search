@@ -95,11 +95,14 @@ def deliver_pending(store, now=None):
         if not job or job["archived"] or not job["url"] or deadline_passed(job["deadline"], now):
             store.update_alert(job_id, "expired", due, "Posting unavailable or past its deadline.", attempted=False)
             continue
-        if job["listing_state"] == "possibly_closed":
+        assessment = assess(job, preferences, now=now)
+        if job["listing_state"] == "possibly_closed" or assessment.status == "review":
+            reason = ("Waiting for the next source check." if job["listing_state"] == "possibly_closed"
+                      else "Waiting for clear eligibility evidence.")
             store.update_alert(job_id, "pending", (now + timedelta(minutes=5)).isoformat(timespec="seconds"),
-                               "Waiting for the next source check.", attempted=False)
+                               reason, attempted=False)
             continue
-        if assess(job, preferences, now=now).status != "match":
+        if assessment.status != "match":
             store.update_alert(job_id, "expired", due, "Posting closed or no longer matches.", attempted=False)
             continue
         try:
