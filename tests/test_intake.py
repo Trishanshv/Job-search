@@ -74,3 +74,15 @@ def test_malformed_provider_record_fails_the_entire_import(board_payload):
     board_payload["jobs"].append({"title": "Record missing ID and URL"})
     with pytest.raises(SourceError, match="malformed posting"):
         normalize_board("example", "Example", board_payload)
+
+
+
+@pytest.mark.parametrize("base,application_suffix", [
+    ("https://jobs.lever.co/example/decece5a-e474-46a8-a2f7-d886458b9c3e", "/apply"),
+    ("https://jobs.eu.lever.co/example/decece5a-e474-46a8-a2f7-d886458b9c3e", "/apply"),
+    ("https://jobs.ashbyhq.com/example/decece5a-e474-46a8-a2f7-d886458b9c3e", "/application"),
+])
+def test_provider_identity_matches_official_posting_and_application_paths(base, application_suffix):
+    assert posting_key(base) == posting_key(base + application_suffix + "?utm_source=board")
+    other = base.replace("decece5a-e474-46a8-a2f7-d886458b9c3e", "f282681a-dff4-45e1-bb5f-d85258137ebc")
+    assert posting_key(base) != posting_key(other + application_suffix)

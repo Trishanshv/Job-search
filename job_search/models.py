@@ -21,6 +21,7 @@ JOB_TYPES = {
     "contract": "Contract", "unknown": "Type unknown",
 }
 FIT_LABELS = {"match": "Match", "review": "Review", "exclude": "Outside preferences"}
+PROVIDER_UUID = r"[0-9a-fA-F]{8}(?:-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}"
 
 
 def job_kind(title: str, employment: str = "") -> str:
@@ -32,6 +33,22 @@ def job_kind(title: str, employment: str = "") -> str:
     return {"fulltime": "full-time", "parttime": "part-time", "permanent": "full-time"}.get(normalized, "unknown")
 
 
+def official_application_key(parts) -> str | None:
+    host = parts.hostname
+    standard = {"http": 80, "https": 443}
+    if parts.scheme not in standard or parts.username is not None or parts.port not in {None, standard[parts.scheme]}:
+        return None
+    if host in {"jobs.lever.co", "jobs.eu.lever.co"}:
+        provider, suffix = "lever", "apply"
+    elif host == "jobs.ashbyhq.com":
+        provider, suffix = "ashby", "application"
+    else:
+        return None
+    if match := re.fullmatch(rf"/([\w-]+)/({PROVIDER_UUID})(?:/{suffix})?/?", parts.path, re.ASCII):
+        return f"{provider}:{host}:{match[1].casefold()}:{match[2].lower()}"
+    return None
+
+
 def posting_key(url: str) -> str:
     if not url or any(character.isspace() or ord(character) < 32 for character in url):
         raise ValueError("Enter a valid job posting URL.")
@@ -39,6 +56,8 @@ def posting_key(url: str) -> str:
     if parts.scheme not in {"http", "https"} or not parts.hostname or parts.username is not None:
         raise ValueError("Enter an HTTP or HTTPS job posting URL without credentials.")
     port = parts.port
+    if provider_key := official_application_key(parts):
+        return provider_key
     params = [(name, value) for name, value in parse_qsl(parts.query, keep_blank_values=True)
               if not name.lower().startswith("utm_") and name.lower() != "gh_src"]
     greenhouse_id = next((value for name, value in params if name == "gh_jid" and value.isdecimal()), "")

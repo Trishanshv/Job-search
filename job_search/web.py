@@ -151,6 +151,11 @@ class DashboardHandler(BaseHTTPRequestHandler):
                 job_id = int(match[1])
                 job = store.get_job(job_id) if not match[2] else None
                 if job is None:
+                    if not match[2] and (target := store.redirected_job_id(job_id)):
+                        draft = query.get("draft", [""])[0]
+                        suffix = "?" + urlencode({"draft": draft}) if draft else ""
+                        self._send(308, location=f"/jobs/{target}{suffix}")
+                        return
                     self._error(404, "Job not found.")
                     return
                 draft = query.get("draft", [""])[0]

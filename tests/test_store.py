@@ -1,10 +1,19 @@
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing
 from dataclasses import replace
+from pathlib import Path
+import sqlite3
+from threading import Thread
+from urllib.parse import urlsplit
+from urllib.request import urlopen
 
 import pytest
 
+from job_search.applications import get_draft, list_followups
 from job_search.db import Store
+from job_search.discovery import Scan, Source
 from job_search.models import Posting
+from job_search.web import create_server
 
 
 def make_posting():
@@ -224,3 +233,121 @@ def test_preferences_survive_store_restart(tmp_path):
     assert preferences["roles"] == "Firmware, Backend"
     assert preferences["locations"] == "Pune, Remote India"
     assert preferences["max_years"] == 2
+
+
+
+LEVER_POST = "https://jobs.lever.co/example-split/decece5a-e474-46a8-a2f7-d886458b9c3e"
+
+
+def test_manual_lever_apply_url_and_provider_scan_share_job_and_history(tmp_path):
+    store = Store(tmp_path / "workspace.sqlite3")
+    store.initialize()
+    source = Source("lever", "example-split", "Example")
+    source_id = store.save_source(source)
+    application = replace(make_posting(), url=LEVER_POST + "/apply")
+    job_id = store.save_posting(application)
+    store.set_stage(job_id, "applied", "Submitted before provider sync")
+    external_id = LEVER_POST.rsplit("/", 1)[1]
+    official = replace(application, url=LEVER_POST, source=source.key, external_id=external_id)
+    store.record_scan(source_id, Scan([official]))
+
+    posting, = store.list_jobs()
+    assert posting["id"] == job_id
+    assert posting["stage"] == "applied"
+    assert store.stage_history(job_id)[0]["note"] == "Submitted before provider sync"
+    assert store.save_posting(application) == job_id
+
+
+def seed_legacy_lever_split(path):
+    fixture = Path(__file__).parent / "fixtures" / "workspace_v6_lever_split.sql"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.executescript(fixture.read_text(encoding="utf-8"))
+
+
+def test_schema_upgrade_merges_legacy_lever_split_and_preserves_related_records(tmp_path):
+    path = tmp_path / "legacy-workspace.sqlite3"
+    seed_legacy_lever_split(path)
+
+    original_snapshot = path.read_bytes()
+    restored_path = tmp_path / "restored-workspace.sqlite3"
+    Store.restore_to(path, restored_path)
+    store = Store(restored_path)
+    store.initialize()
+    store.initialize()
+    assert path.read_bytes() == original_snapshot
+    matches = [job for job in store.list_jobs(include_archived=True) if LEVER_POST in job["url"]]
+    job, = matches
+    assert job["stage"] == "interview"
+    assert [(event["stage"], event["note"]) for event in store.stage_history(job["id"])] == [
+        ("applied", "Application submitted on the original manual record"),
+        ("interview", "Interview booked on the provider record"),
+    ]
+    assert {followup["note"] for followup in list_followups(store, job["id"])} == {
+        "Follow-up from the manual record", "Follow-up from the provider record",
+    }
+    draft = get_draft(store, job["id"])
+    assert draft["reviewed_at"]
+    assert "Built Python APIs for a classroom project." in draft["original"]
+    alert, = store.outbox()
+    assert alert["job_id"] == job["id"]
+    assert alert["status"] == "sent"
+    assert alert["message_id"] == "synthetic-v6-accepted"
+    with closing(sqlite3.connect(restored_path)) as db:
+        assert db.execute("SELECT count(*) FROM application_exports WHERE draft_id = ?",
+                          (draft["id"],)).fetchone()[0] == 1
+        assert db.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+def test_merged_legacy_job_route_stays_valid_and_id_cannot_be_reused(tmp_path):
+    path = tmp_path / "legacy-workspace.sqlite3"
+    seed_legacy_lever_split(path)
+    with closing(sqlite3.connect(path)) as db:
+        original_ids = {row[0] for row in db.execute(
+            "SELECT id FROM jobs WHERE url IN (?, ?)", (LEVER_POST, LEVER_POST + "/apply")
+        )}
+    assert len(original_ids) == 2
+
+    store = Store(path)
+    store.initialize()
+    merged, = [job for job in store.list_jobs() if LEVER_POST in job["url"]]
+    old_id, = original_ids - {merged["id"]}
+    fresh_id = store.save_posting(replace(make_posting(), url="https://example.org/jobs/new"))
+    assert fresh_id not in original_ids
+
+    with create_server(store) as server:
+        worker = Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        try:
+            with urlopen(f"http://127.0.0.1:{server.server_port}/jobs/{old_id}", timeout=3) as response:
+                rendered = response.read().decode("utf-8")
+                assert response.status == 200
+                assert (
+                    urlsplit(response.geturl()).path == f"/jobs/{merged['id']}"
+                    or f'action="/jobs/{merged["id"]}/stage"' in rendered
+                )
+                assert "Interview booked on the provider record" in rendered
+        finally:
+            server.shutdown()
+            worker.join(timeout=3)
+
+
+def test_migration_retains_sent_alert_and_preserves_merged_pending_history(tmp_path):
+    path = tmp_path / "legacy-workspace.sqlite3"
+    seed_legacy_lever_split(path)
+    with closing(sqlite3.connect(path)) as db, db:
+        old_id = db.execute("SELECT id FROM jobs WHERE url = ?", (LEVER_POST + "/apply",)).fetchone()[0]
+        db.execute(
+            """INSERT INTO alert_outbox(job_id, status, created_at, next_at, attempts, last_error)
+               VALUES (?, 'pending', '2026-12-11T08:00:00+00:00', '2026-12-11T08:03:00+00:00', 1, ?)""",
+            (old_id, "Pending fixture retry before migration"),
+        )
+
+    store = Store(path)
+    store.initialize()
+    alert, = store.outbox()
+    assert alert["status"] == "sent"
+    assert alert["message_id"] == "synthetic-v6-accepted"
+    with closing(sqlite3.connect(path)) as db:
+        preserved = db.execute("SELECT * FROM merged_alerts").fetchall()
+        assert "Pending fixture retry before migration" in str(preserved)
+        assert "pending" in str(preserved)

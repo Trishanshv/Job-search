@@ -8,12 +8,13 @@ import sqlite3
 
 from .discovery import STARTER_SOURCES, Scan, Source
 from .fit import DEFAULT_MODEL
+from .identity_migration import IDENTITY_SCHEMA, migrate_official_identities
 from .matching import assess, description_priority, remote_source_scope
 from .models import FIT_LABELS, JOB_TYPES, Posting, STAGES, job_kind
 
 
 APP_ID = 0x4A534541
-SCHEMA_VERSION = 7
+SCHEMA_VERSION = 8
 URL_ALIAS = "@url"
 DEFAULT_ROLES = "Software engineering, AI/ML, Data"
 DEFAULT_LOCATIONS = "India, Remote open to India"
@@ -288,6 +289,13 @@ class Store:
             if version == 6:
                 for statement in SOURCE_EVIDENCE_SCHEMA.strip().rstrip(";").split(";"):
                     db.execute(statement)
+                db.execute("PRAGMA user_version = 7")
+                version = 7
+            if version == 7:
+                for statement in IDENTITY_SCHEMA.strip().rstrip(";").split(";"):
+                    db.execute(statement)
+                for job_id in migrate_official_identities(db, URL_ALIAS):
+                    self._resolve_source_evidence(db, job_id)
                 db.execute(f"PRAGMA user_version = {SCHEMA_VERSION}")
             db.executemany("INSERT OR IGNORE INTO sources(provider, token, company) VALUES (?, ?, ?)", STARTER_SOURCES)
 
@@ -332,6 +340,9 @@ class Store:
             db.execute("SELECT location, description FROM source_jobs LIMIT 0")
             db.execute("SELECT posting_signature FROM source_runs LIMIT 0")
             db.execute("SELECT job_id, first_seen FROM alert_candidates LIMIT 0")
+        if version >= 8:
+            db.execute("SELECT old_id, job_id FROM job_redirects LIMIT 0")
+            db.execute("SELECT job_id, original_job_id, snapshot FROM merged_alerts LIMIT 0")
 
     def save_posting(self, posting: Posting) -> int:
         return self.save_postings([posting])[0]
@@ -359,9 +370,11 @@ class Store:
         ).fetchone()
         identity = known["identity"] if known else url_identity
         job_id = db.execute(
-            """INSERT INTO jobs(identity, title, company, url, location, description, source,
+            """INSERT INTO jobs(id, identity, title, company, url, location, description, source,
                                         external_id, posted_at, deadline, first_seen, last_seen, job_type)
-                       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                       VALUES ((SELECT max(coalesce((SELECT max(id) FROM jobs), 0),
+                                           coalesce((SELECT max(old_id) FROM job_redirects), 0)) + 1),
+                               ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                        ON CONFLICT(identity) DO UPDATE SET
                            title = excluded.title, company = excluded.company,
                            url = CASE WHEN excluded.source = 'manual' AND jobs.source <> 'manual'
@@ -388,6 +401,11 @@ class Store:
         with self._connect() as db:
             row = db.execute(f"SELECT {JOB_COLUMNS} FROM jobs WHERE id = ?", (job_id,)).fetchone()
             return dict(row) if row else None
+
+    def redirected_job_id(self, old_id: int) -> int | None:
+        with self._connect() as db:
+            row = db.execute("SELECT job_id FROM job_redirects WHERE old_id = ?", (old_id,)).fetchone()
+            return row["job_id"] if row else None
 
     def list_jobs(self, include_archived: bool = False) -> list[dict]:
         with self._connect() as db:
