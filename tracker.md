@@ -1,6 +1,8 @@
 # Job search workspace build tracker
 
-Last reviewed 10 December 2026 (IST) · Status **Phase 6 seven-day pilot running**
+Last reviewed 22 December 2026 (IST) · **Baseline collected · U1 correctness checks passed**
+
+The [December comparison](#december-comparison-and-release-criteria) records the measured gaps and the implementation decisions for this update.
 
 ## Goal
 
@@ -119,7 +121,7 @@ Upstream links point to the reviewed revisions. Prototype paths refer to the sep
 | 3 | Silent Windows monitoring and phone alerts | Done |
 | 4 | Local model for fit analysis and ranking | Qwen verified · Llama comparison pending |
 | 5 | Application preparation and follow-up workflow | Core exit check passed |
-| 6 | Measured pilot and daily-use release | Pilot running through 17 December 2026 (IST) |
+| 6 | Measured pilot and daily-use release | Observation ended 17 December. User effort and coverage review still open. |
 | 7 | Optional off-PC monitoring | Later |
 
 ### Phase 0 — Stop the prototype
@@ -193,7 +195,7 @@ The laptop has an RTX 4050 with **6,141 MiB VRAM**, **15.7 GiB RAM** and an i5-1
 ### Phase 6 — Pilot and release
 
 - [x] Start the pilot in the live workspace. Add measurement tools to the dashboard and CLI. Verify time boundaries, source attribution, delivery acknowledgment, sample entry and mobile layout.
-- [ ] Run a seven-day pilot. Track unique relevant leads per source, duplicate pushes, first-seen-to-alert time, missed eligible postings in a reviewed sample and time spent finding and preparing an application.
+- [x] Collect seven days of automatic source and ntfy observations. Manual coverage and preparation time still need samples.
 - [ ] Compare the pilot against the prototype's direct-feed coverage and the existing manual workflow. Keep sources and AI steps that save measurable effort or improve coverage.
 - [x] Verify repeat installation, quiet task execution, post-reboot operation, backup and restore, and pause and uninstall controls. Document model setup and phone and desktop subscriptions.
 - [ ] Observe recovery after a real sleep/resume interval and review the live alert and effort samples.
@@ -214,14 +216,46 @@ The laptop has an RTX 4050 with **6,141 MiB VRAM**, **15.7 GiB RAM** and an i5-1
 
 **Exit check.** A seeded posting triggers an alert while the laptop is off and appears once in the dashboard when the laptop comes back online.
 
+## December comparison and release criteria
+
+### What the live monitor established
+
+The baseline ran from 10 to 17 December 2026 at 14:20 IST on the Windows worker at [`ff94a37`](https://github.com/Trishanshv/Job-search/commit/ff94a3709b6ccc18f1a658c64cee1196665bafa5). It used schema 6, 13 starter boards, five-minute base polling, a 15-minute SmartRecruiters minimum and two years of target experience. Roles were software engineering, AI/ML and data, across India and remote roles open to India. The clock measures when a job reached the local worker and when ntfy acknowledged it. Publication delay, device arrival and time the PC spent asleep need separate measurements.
+
+| Baseline signal | Observed value | How to interpret it |
+| --- | --- | --- |
+| Scan outcomes | 5,371 complete, 1,039 partial, 459 failed out of 6,869 | The two Workable feeds account for the 1,039 partial scans. Their public widgets can establish a sighting. They cannot establish that a role disappeared. Investigate repeated failures by source and measure scan gaps separately from parser errors. |
+| New canonical records | 54 across the 13 boards | Freshworks supplied 22, Razorpay 14, Perplexity 4, CRED and Cuculus 3 each, Bolna and Zeta 2 each, and four boards one each. This counts first discovery. A second board carrying the same job receives no credit in this baseline. |
+| Immediate rule matches | 1 of 54, from Bolna | Inspect Review and excluded rows to find missing evidence. Increasing the total number of alerts alone could lower quality. Establish recall with a separately reviewed sample. |
+| Delivery | 1 ntfy acknowledgment, 1 second after discovery | This single observation establishes that the queue ran. It cannot establish typical handset delay, tail latency or reliability under load. |
+| Human checks | 0 coverage samples, 0 manual sessions, 0 app sessions, 0 duplicate reports | Coverage, time savings and the true duplicate rate are unmeasured. Keep these fields explicitly unmeasured until reviewed. |
+
+### Where each upstream project leads
+
+Compared the installed code paths in the [detailed audit](docs/upstream-audit.md) with the upstream README revisions below on 22 December. Counts reported by the projects cover different regions, categories and observation windows. Evaluate all four on the user's India and early-career scope before drawing conclusions about leads per day.
+
+| Project and evidence | Advantage and local gap | Implementation and proof required |
+| --- | --- | --- |
+| [JobOps `606062d`](https://github.com/DaKheera47/job-ops/tree/606062d54b736fbe4e7c4043143d7bf25201744b) | Multi-board search, profile scoring, tailored documents and Gmail-based stage updates. The baseline accepts pasted API exports and saved-search links. Discovery stops at the imported snapshot and replies require manual stage entry. | Use its supported list and revision endpoints from a loopback-only bridge. Preserve source ID, canonical employer link, import revision, local stage and notes on replay. Keep a failed sync visible and retryable. Route reply proposals to review with enough evidence to tell two applications at one company apart. Prove idempotence and stage ordering with duplicate and delayed messages. |
+| [India Tech Internships Tracker `79cc9b1`](https://github.com/Sarthzk/internship-tracker/tree/79cc9b1af8c7afd904718ac08a77306c230b15a3) | The 22 December README reports 190+ companies and 66 open internships at 30 companies. Its direct employer mix includes providers our six baseline adapters miss. Hosted runs also cover laptop downtime. Its inventory includes disciplines outside this search. | Independently verify India employer feeds and maintain our own provider fixtures. Start with Workday and test a second India-relevant adapter. Check multi-location roles, duplicate pages, provider totals, explicit zero, unexplained drops and recovery. Promote sources on useful lead yield and reliability. The registry and listings remain governed by the upstream rights notice. |
+| [Scout Engine `c08c07b`](https://github.com/rahulsiiitm/scout-engine/tree/c08c07bfedb6de555227fcefbedc4779a8e4c4f9) | About 150 boards, bounded career-page crawling, richer evidence for languages, work authorization and pay, and maintenance of long-closed jobs. The baseline requires a known board or pasted page source. | Support a curated employer URL, inspect its structured job data and approved detail links, and suggest a supported ATS where discovered. Apply robots and fetch budgets, keep provenance, and classify partial crawls as sightings. Measure actual additions outside the starter boards and inspect false closures during site changes. |
+| [Career Ops `ed68713`](https://github.com/career-ops-hq/career-ops/tree/ed687135b872efa87d825c2d97ed3c9efb393825) | The current release advertises an opt-in shared map of 50,000+ companies, weighted evaluation, recruiter and cover letters, PDF export, interview stories, negotiation help and outcome patterns. The baseline selects exact CV text and supplies templates. A missed qualifier can change a claim's meaning. | Prioritize direct-employer discovery, traceable CV evidence, editable questions and answers, review-gated PDF export, interview practice and follow-up dates. Verify that a changed packet requires a fresh review and that PDF text can be extracted in order. Test map access and attribution before any opt-in integration. Compare 12 matched examples before claiming improved accuracy or speed. |
+
+### How the upgrade will be judged
+
+1. **Discovery.** Record the configured registry, number of sources actually contacted, scan completeness and overlap. Reconcile the union against official employer links and review independently found roles. Distinguish missing employers, stale links, unsupported locations, classifier errors and offline intervals. Credit both the first source and backup sources.
+2. **Matching and speed.** Count reviewed positives, missed positives and unqualified pushes against the same labelled sample. Measure median and P90 discovery-to-acceptance latency with the sample size. Store separately reported phone and desktop receipt. Recheck retries, sleep and reconnect, expired deadlines and the quiet baseline. Require a single canonical queue entry for each newly eligible role.
+3. **Application integrity.** A CV claim must retain employer, section, complete source text and qualifiers. Preserve the reviewed draft version and original CV. Compare the same posting and profile with and without generation. Record time, unsupported claims, missing answers and PDF extraction failures. Keep sending and submission under the applicant's control.
+4. **Operations.** Rehearse a restore using a disposable copy of the live database. Check foreign keys, application/delivery history, and a real worker tick after deployment. Record which account integrations, external providers and always-on services are actually connected. An available adapter alone proves no production yield.
+
 ## Next update — Upstream upgrade plan
 
 Added 11 December 2026 (IST). The goal is to find more verified India and India-remote internships and entry-level jobs, deliver accurate alerts, and shorten the path from shortlist to a reviewed application. This section tracks the update using U0 through U7. The [upstream audit](docs/upstream-audit.md) contains the pinned sources, reuse terms, file and function references, and comparison protocol.
 
 | Update phase | Deliverable | Depends on | Status |
 | --- | --- | --- | --- |
-| U0 | Freeze the comparison baseline and prepare test data | Current Phase 6 pilot | Planned |
-| U1 | Fix the seven verified bugs and rehearse the database migration | U0 fixture setup | Planned |
+| U0 | Freeze the comparison baseline and prepare test data | Current Phase 6 pilot | Complete · automatic baseline only |
+| U1 | Fix the seven verified bugs and rehearse the database migration | U0 fixture setup | All seven regression paths passed |
 | U2 | Expand direct employer coverage and source evidence | U1 identity, eligibility and lifecycle fixes | Planned |
 | U3 | Connect JobOps discovery and add recruitment reply review | U1 identity and history fixes | Planned |
 | U4 | Build verified, editable CV and application packets | U1 CV context fix | Planned |
@@ -231,9 +265,9 @@ Added 11 December 2026 (IST). The goal is to find more verified India and India-
 
 ### U0 — Establish the baseline
 
-- [ ] Record the current release commit, database schema, source registry, target role/location filters, polling interval and test environment. Use the seven-day Phase 6 observation window ending **17 December at 2:20 pm IST** as the baseline. Export the pilot report and record sample counts and any metrics with insufficient data.
-- [ ] Back up the workspace and verify a restore into a separate, paused SQLite database. Prepare synthetic CV and reply data and representative provider fixtures. Create a version 6 upgrade fixture with postings, aliases, drafts, stage history, follow-ups and alerts.
-- [ ] Record the 115-test Edge-enabled audit baseline and pair each open issue with a failing reproduction in the relevant test file during U1. Develop and test on isolated data while the live pilot completes.
+- [x] Save the elapsed report and a private backup outside the repository. Record the 13-board sample and missing denominators above.
+- [x] Rehearse upgrade and restoration in a separate, paused database. Add a synthetic version 6 fixture with split Lever records, reviewed drafts, events, follow-ups and alerts.
+- [x] Record the 115-test Edge-enabled audit baseline and reproduce each of the seven findings with isolated data.
 
 **Exit check.** The baseline names the code revision, scope, measurements and denominators. The restored workspace and fixture preserve history and can be used to repeat the comparison. U1 fixture work can proceed while the current pilot collects results.
 
@@ -249,7 +283,7 @@ Added 11 December 2026 (IST). The goal is to find more verified India and India-
 
 **Test suites.** [Store](tests/test_store.py) · [Source tracking](tests/test_source_tracking.py) · [Monitor](tests/test_monitor.py) · [Matching](tests/test_matching.py) · [Applications](tests/test_applications.py) · [Dashboard HTTP](tests/test_web.py).
 
-**Exit check.** All seven reproductions pass through the affected workflows. An upgrade and rollback rehearsal preserves linked records in a disposable workspace. Reference the verified fix commits and regression evidence in the GitHub issues.
+**Verification.** 153 tests passed with Edge enabled. Schema 7 adds source-specific evidence, a 48-hour window for newly qualifying leads and ID signatures to check suspicious drops. Schema 8 consolidates exact official aliases, forwards retired job links and keeps a record of merged alerts. The migration fixture upgrades twice and verifies retained timelines, draft/export links and sent-versus-pending collisions. A paused copy of the original workspace also upgraded with integrity and foreign-key checks passing. The fixes are in [the U1 changes](https://github.com/Trishanshv/Job-search/compare/c613048...2bfaba3).
 
 ### U2 — Expand direct employer coverage
 
