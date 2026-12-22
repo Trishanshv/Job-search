@@ -36,6 +36,26 @@ def start_monitor(tmp_path, *, enabled=True):
     return store, source, store.save_source(source)
 
 
+def test_career_page_alerts_after_first_nonempty_scan_without_closing(tmp_path):
+    from job_search.monitor import _selected_sources
+
+    store, _, _ = start_monitor(tmp_path)
+    source = Source("careerpage", "https://example.org/careers/", "Labs")
+    sid = store.save_source(source)
+    store.record_scan(sid, Scan([], confirmed_empty=True))
+    assert sid not in store.alert_baselines()
+    message = "Career page found 1 postings. Sightings only."
+    store.record_scan(sid, Scan([vacancy(source, "old")], False, message))
+    assert sid in store.alert_baselines() and not store.outbox()
+    now = datetime.now(timezone.utc)
+    assert sid not in _selected_sources(store, now + timedelta(minutes=29), 5, False)
+    assert sid in _selected_sources(store, now + timedelta(minutes=31), 5, False)
+    for _ in range(2):
+        store.record_scan(sid, Scan([vacancy(source, "new")], True, message))
+    assert len(store.outbox()) == 1
+    assert {job["listing_state"] for job in store.list_jobs()} == {"open"}
+
+
 def test_only_new_matching_postings_after_complete_baseline_are_queued(tmp_path):
     store, source, source_id = start_monitor(tmp_path)
     earlier = vacancy(source, "2")

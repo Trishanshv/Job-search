@@ -131,3 +131,16 @@ def test_preferred_qualification_heading_does_not_create_a_mandatory_experience_
 def test_unverified_mandatory_degree_or_graduation_requirement_blocks_immediate_match(requirement):
     result = assess(posting("Pune, India", description=requirement), PREFERENCES)
     assert result.status != "match"
+
+
+def test_eligibility_quotes_preserve_qualifiers_and_do_not_invent_terms():
+    from job_search.matching import posting_evidence
+
+    text = ("Class of 2028 only.\nPreferred: 1 year of experience.\n"
+            "This is a 6-month internship. No PPO or visa sponsorship.\n")
+    excerpts = posting_evidence(text)
+    assert set(excerpts) == {"Graduation", "Experience", "Duration", "Conversion", "Work eligibility"}
+    assert "No PPO" in excerpts["Conversion"]
+    assert "Preferred" in excerpts["Experience"]
+    assert all(quote in text for quote in excerpts.values())
+    assert not posting_evidence("")

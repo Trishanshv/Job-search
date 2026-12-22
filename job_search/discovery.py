@@ -8,7 +8,8 @@ from .models import Posting, job_kind
 
 
 PROVIDERS = {"greenhouse": "Greenhouse", "lever": "Lever", "ashby": "Ashby",
-             "smartrecruiters": "SmartRecruiters", "personio": "Personio", "workable": "Workable"}
+             "smartrecruiters": "SmartRecruiters", "personio": "Personio", "workable": "Workable",
+             "keka": "Keka", "workday": "Workday", "careerpage": "Employer career page"}
 BOARD_LINK_HOSTS = {
     "greenhouse": {"boards.greenhouse.io", "job-boards.greenhouse.io"},
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
@@ -18,6 +19,10 @@ BOARD_LINK_HOSTS = {
     "workable": {"apply.workable.com"},
 }
 PERSONIO_HOST = re.compile(r"([a-z0-9-]+)\.jobs\.personio\.(de|com)", re.I)
+TENANT_LABEL = r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?"
+KEKA_HOST = re.compile(rf"({TENANT_LABEL})\.keka\.com", re.I | re.ASCII)
+WORKDAY_HOST = re.compile(rf"({TENANT_LABEL}\.wd\d{{1,3}})\.myworkdayjobs\.com", re.I | re.ASCII)
+WORKDAY_SITE = r"[a-zA-Z0-9_-]{1,100}"
 STARTER_SOURCES = (
     ("greenhouse", "sigmoid", "Sigmoid"), ("greenhouse", "groww", "Groww"),
     ("greenhouse", "razorpaysoftwareprivatelimited", "Razorpay"),
@@ -26,6 +31,16 @@ STARTER_SOURCES = (
     ("ashby", "bolna", "Bolna"), ("ashby", "perplexity", "Perplexity"),
     ("smartrecruiters", "Freshworks", "Freshworks"), ("personio", "cuculus-gmbh", "Cuculus"),
     ("workable", "richpanel-1", "Richpanel"), ("workable", "bestex-research", "BestEx Research"),
+    ("greenhouse", "rubrik", "Rubrik"), ("greenhouse", "hackerrank", "HackerRank"),
+    ("greenhouse", "druva", "Druva"), ("lever", "drivetrain", "Drivetrain"),
+    ("lever", "meesho", "Meesho"), ("lever", "coupa", "Coupa"),
+    ("keka", "coditude", "Coditude"), ("keka", "10decoders", "10decoders"),
+    ("keka", "credhive", "CredHive"), ("keka", "pointo", "Pointo"),
+    ("keka", "attero", "Attero"), ("keka", "comprinno", "Comprinno"),
+    ("keka", "tvsnext", "TVS Next"), ("keka", "eovdigital", "EOV Digital"),
+    ("keka", "21kschool", "21K School"), ("workday", "genpact.wd108:campussite", "Genpact Campus"),
+    ("careerpage", "https://predikt.in/careers/", "Predikt"),
+    ("careerpage", "https://careers.kubenine.com/", "KubeNine"),
 )
 
 
@@ -42,15 +57,37 @@ class Source:
     def validated(self):
         token, company = self.token.strip(), self.company.strip()
         provider = self.provider
+        if not company or len(company) > 160:
+            raise ValueError("Enter an employer name up to 160 characters.")
+        if provider == "careerpage":
+            from .career_pages import validate_career_url
+            return Source(provider, validate_career_url(token), company)
         if "://" in token:
             url = urlsplit(token)
             personio = PERSONIO_HOST.fullmatch(url.netloc)
+            workday = WORKDAY_HOST.fullmatch(url.netloc)
+            keka = KEKA_HOST.fullmatch(url.netloc)
+            if url.scheme != "https":
+                raise ValueError("Use an official HTTPS job board link.")
             if provider == "auto":
-                provider = "personio" if personio else next(
-                    (name for name, hosts in BOARD_LINK_HOSTS.items() if url.netloc.lower() in hosts), "")
-            if url.scheme == "https" and provider == "personio" and personio:
+                provider = next((name for name, match in (
+                    ("personio", personio), ("workday", workday), ("keka", keka),
+                ) if match), "")
+                if not provider:
+                    provider = next((name for name, hosts in BOARD_LINK_HOSTS.items()
+                                     if url.netloc.lower() in hosts), "")
+            if provider == "workday" and workday:
+                path = re.fullmatch(rf"/(?:[a-z]{{2}}-[A-Z]{{2}}/)?({WORKDAY_SITE})(?:/job/.+)?/?", url.path)
+                if not path:
+                    raise ValueError("Use the public Workday career site or a posting on that site.")
+                token = f"{workday[1].lower()}:{path[1]}"
+            elif provider == "keka" and keka:
+                if not re.fullmatch(r"/careers(?:/jobdetails/\d+)?/?", url.path, re.I | re.ASCII):
+                    raise ValueError("Use the employer's Keka careers page or a public job link.")
+                token = keka[1].lower()
+            elif provider == "personio" and personio:
                 token = personio[1].lower() + (":com" if personio[2].lower() == "com" else "")
-            elif (url.scheme != "https" or url.netloc.lower() not in BOARD_LINK_HOSTS.get(provider, set())
+            elif (url.netloc.lower() not in BOARD_LINK_HOSTS.get(provider, set())
                     or not url.path.strip("/") or url.path.strip("/").split("/")[0] == "j"):
                 raise ValueError("Use an official job board link for the selected provider.")
             else:
@@ -61,9 +98,18 @@ class Source:
             raise ValueError("Choose a supported provider, or paste an official board link to detect it.")
         pattern = {
             "lever": r"(?:eu:)?[\w-]{1,100}", "personio": r"[a-zA-Z0-9-]{1,100}(?::com)?",
+            "keka": TENANT_LABEL, "workday": rf"{TENANT_LABEL}\.wd\d{{1,3}}:{WORKDAY_SITE}",
         }.get(provider, r"[\w-]{1,100}")
-        if not re.fullmatch(pattern, token, flags=re.ASCII) or not company or len(company) > 160:
+        if provider == "keka":
+            token = token.lower()
+            if token in {"www", "app", "api", "login", "support"}:
+                raise ValueError("Use an employer's Keka tenant.")
+        if not re.fullmatch(pattern, token, flags=re.ASCII):
             raise ValueError("Enter an employer name and a valid board name or board link.")
+        if provider == "workday":
+            site = token.split(":")[1]
+            if re.fullmatch(r"[a-z]{2}-[A-Z]{2}", site) or site.casefold() in {"wday", "job", "login"}:
+                raise ValueError("Use the public Workday career site or a posting on that site.")
         return Source(provider, token, company)
 
 
@@ -169,6 +215,12 @@ def ashby_id(url, external_id):
 
 def fetch_source(source: Source) -> Scan:
     source = source.validated()
+    if source.provider == "careerpage":
+        from .career_pages import fetch_career_page
+        return fetch_career_page(source)
+    if source.provider in {"workday", "keka"}:
+        from .employers import fetch_keka, fetch_workday
+        return fetch_workday(source) if source.provider == "workday" else fetch_keka(source)
     if source.provider == "greenhouse":
         url = f"https://{BOARD_HOST}/v1/boards/{source.token}/jobs?content=true"
         payload = fetch_payload(url, BOARD_HOST)

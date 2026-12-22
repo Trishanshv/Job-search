@@ -5,7 +5,7 @@ from urllib.parse import urlencode
 from .applications import MAX_CV
 from .discovery import PROVIDERS
 from .fit import FACT_FIELDS, MAX_DESCRIPTION, MAX_PROFILE, MODELS
-from .matching import assess, filter_jobs
+from .matching import assess, filter_jobs, posting_evidence
 from .models import APPLICATION_STAGES, FIT_LABELS, JOB_TYPES, STAGES
 
 
@@ -155,6 +155,11 @@ def job_detail(job, history, token, preferences, observations, duplicates, analy
         for item in observations
     )
     observed = f'<h3>Source links</h3><ul>{sources_list}</ul>' if sources_list else ""
+    evidence = "".join(f'<div><dt>{label}</dt><dd>{escape(quote)}</dd></div>'
+                       for label, quote in posting_evidence(job["description"]).items())
+    excerpts = (f'<h3>From the posting</h3><dl>{evidence}</dl>'
+                '<p class="help">Check requirements and optional qualifications in the full listing.</p>'
+                if evidence else "")
     suggestion_links = "".join(
         f'<li><a href="/jobs/{item["id"]}">{escape(item["title"])}</a> · {escape(item["location"] or "Location unknown")}</li>'
         for item in duplicates
@@ -172,7 +177,7 @@ def job_detail(job, history, token, preferences, observations, duplicates, analy
 <div><dt>First seen</dt><dd>{_local_time(job["first_seen"])}</dd></div>
 <div><dt>Last seen</dt><dd>{_local_time(job["last_seen"])}</dd></div>{employer_dates}</dl>
 <p class="match-summary"><span class="stage fit-{fit.status}">{FIT_LABELS[fit.status]}</span> {escape(fit.reason)}</p>
-{observed}
+{observed}{excerpts}
 <div class="preserve description">{description}</div></section>
 {_fit_section(job, analysis, token)}
 {_application_section(job_id, draft, drafts, token)}
@@ -378,6 +383,10 @@ def source_registry(sources, token, notice=""):
 <label for="provider">Provider</label><select id="provider" name="provider">{_options({"auto": "Detect from board link", **PROVIDERS}, "greenhouse")}</select>
 <label>Company<input name="company" maxlength="160" required></label>
 <label>Board name or link<input name="token" maxlength="4096" placeholder="e.g. sigmoid" required></label>
+<p class="help">Choose Detect for official board links including Workday and Keka. For a smaller site,
+choose Employer career page and paste its public HTTPS careers URL. These pages show sightings only.
+They cannot mark jobs closed. Workday and career pages run at most every 30 minutes automatically.
+Keka and SmartRecruiters run at most every 15 minutes.</p>
 <button type="submit">Add board</button></form></section>
 <section class="panel intake"><h2>Other job boards</h2>
 <p><a href="/imports">Import a job alert, career-page listing or JobOps export</a></p>

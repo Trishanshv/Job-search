@@ -118,12 +118,15 @@ def deliver_pending(store, now=None):
     return sent
 
 
+MIN_INTERVALS = {"smartrecruiters": 15, "keka": 15, "workday": 30, "careerpage": 30}
+
+
 def _selected_sources(store, now, interval, force):
     for item in store.list_sources():
         if force or not item["checked_at"]:
             yield item["id"]
             continue
-        base_interval = max(interval, 15) if item["provider"] == "smartrecruiters" else interval
+        base_interval = max(interval, MIN_INTERVALS.get(item["provider"], 0))
         wait = base_interval
         if item["status"] == "failed":
             streak = 0

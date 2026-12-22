@@ -492,7 +492,9 @@ class Store:
     def record_scan(self, source_id: int, scan: Scan) -> int:
         source = self.get_source(source_id)
         batch = [replace(posting, source=source.key, company=source.company).validated() for posting in scan.postings]
-        if batch:
+        if source.provider == "careerpage":
+            complete = False  # Heuristic observations can never establish a closure.
+        elif batch:
             complete = (scan.complete and all(posting.external_id.strip() for posting in batch)
                         and len({posting.external_id for posting in batch}) == len(batch))
         else:
@@ -581,8 +583,11 @@ class Store:
                         db.execute("""INSERT OR IGNORE INTO alert_outbox(job_id, status, created_at, next_at)
                                       VALUES (?, 'pending', ?, ?)""", (job_id, now, now))
                         db.execute("DELETE FROM alert_candidates WHERE job_id = ?", (job_id,))
-            if watching and (complete or (source.provider == "workable" and bool(batch)
-                                         and scan.message.startswith("Workable's public listing"))):
+            initial_sightings = (
+                source.provider == "careerpage" and scan.message.startswith("Career page found ")
+                or source.provider == "workable" and scan.message.startswith("Workable's public listing")
+            )
+            if watching and (complete or (batch and initial_sightings)):
                 db.execute("INSERT OR IGNORE INTO alert_baselines VALUES (?)", (source_id,))
         return run_id
 

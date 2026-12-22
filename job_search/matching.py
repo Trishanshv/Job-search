@@ -48,6 +48,31 @@ YEARS = re.compile(
     r"(?:\s+of)?\s*(?:(?:relevant|professional|industry|work|commercial|practical|software|engineering|"
     r"hands.on|full.time)\s+){0,3}\s*(?:experience|exp\b|working\b)", re.I
 )
+EVIDENCE_RULES = (
+    ("Graduation", re.compile(r"\b(?:graduat\w*|class of|batch|passing out)\b[^\n.!?]{0,55}\b20\d\d\b"
+                              r"|\b20\d\d\b[^\n.!?]{0,25}\b(?:grad\w*|batch)\b", re.I)),
+    ("Experience", YEARS),
+    ("Duration", re.compile(r"\b\d{1,2}(?:\s*(?:to|[-–])\s*\d{1,2})?[- ]*(?:months?|weeks?)\b", re.I)),
+    ("Conversion", re.compile(r"\b(?:PPO|pre[- ]?placement offer|convert\w*|conversion)\b", re.I)),
+    ("Pay", re.compile(r"\b(?:stipend|unpaid|CTC|LPA|INR|salary)\b|₹", re.I)),
+    ("Work eligibility", re.compile(r"\b(?:visa|sponsorship|work authori[sz]ation|right to work)\b", re.I)),
+)
+
+
+def posting_evidence(description):
+    """Short verbatim windows only. A mention is not an eligibility decision."""
+    quotes = {}
+    for label, pattern in EVIDENCE_RULES:
+        match = pattern.search(description or "")
+        if not match:
+            continue
+        left = max(description.rfind("\n", 0, match.start()) + 1, match.start() - 100)
+        right = description.find("\n", match.end())
+        right = min(right if right >= 0 else len(description), match.end() + 130)
+        quotes[label] = description[left:right].strip()
+    return quotes
+
+
 ROLE_GROUPS = {
     "software engineering": r"software|backend|back.end|frontend|front.end|full.stack|sde|swe|"
                             r"developer|devops|site reliability|platform engineer|cloud engineer",
