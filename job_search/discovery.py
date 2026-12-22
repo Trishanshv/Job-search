@@ -120,6 +120,7 @@ class Scan:
     message: str = ""
     unlisted_ids: tuple[str, ...] = ()
     confirmed_empty: bool = False
+    baseline_ready: bool = False
 
 
 def _strings(values):

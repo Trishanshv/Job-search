@@ -106,6 +106,10 @@ class Posting:
         return "description:" + sha256(normalized.encode()).hexdigest()
 
     def validated(self) -> "Posting":
+        if not all(isinstance(value, str) for value in (
+                self.title, self.company, self.url, self.location, self.description, self.source,
+                self.external_id, self.posted_at, self.deadline, self.job_type)):
+            raise ValueError("Expected text fields in the posting.")
         title, company, url, location = (value.strip() for value in
                                         (self.title, self.company, self.url, self.location))
         if not title or not company:

@@ -140,4 +140,5 @@ def fetch_workday(source):
             return Scan(postings)
         if len(rows) < WORKDAY_PAGE_SIZE:
             return Scan(postings, False, "Workday ended the list before the reported total.")
-    return Scan(postings, False, "Reached the Workday page limit before the board ended.")
+    return Scan(postings, False, "Reached the Workday page limit before the board ended.",
+                baseline_ready=True)

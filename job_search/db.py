@@ -584,6 +584,7 @@ class Store:
                                       VALUES (?, 'pending', ?, ?)""", (job_id, now, now))
                         db.execute("DELETE FROM alert_candidates WHERE job_id = ?", (job_id,))
             initial_sightings = (
+                scan.baseline_ready or
                 source.provider == "careerpage" and scan.message.startswith("Career page found ")
                 or source.provider == "workable" and scan.message.startswith("Workable's public listing")
             )

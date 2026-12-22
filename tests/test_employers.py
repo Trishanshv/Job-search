@@ -49,6 +49,31 @@ def test_starter_boards_have_distinct_valid_source_keys():
     assert len({source.key for source in sources}) == len(sources)
 
 
+def test_keka_rejects_structured_dates_without_losing_valid_rows():
+    rows = [{"id": 1, "title": "Python Intern", "publishedOn": {"date": "2026-01-01"}},
+            {"id": 2, "title": "Software Intern"}]
+    scan = employers._collect(rows, lambda row: employers._keka_posting(KEKA, row))
+    assert not scan.complete and [p.external_id for p in scan.postings] == ["2"]
+
+
+def test_workday_capped_pages_seed_then_notify_without_closing(tmp_path, monkeypatch):
+    store = Store(tmp_path / "db.sqlite3")
+    store.initialize()
+    store.configure_monitor("fixture-only-alert-topic", True)
+    sid = store.save_source(WORKDAY)
+    monkeypatch.setattr(employers, "WORKDAY_MAX_PAGES", 1)
+    monkeypatch.setattr(employers, "WORKDAY_PAGE_SIZE", 1)
+    for key in (11, 12, 12):
+        page = {"total": 50, "jobPostings": [{"title": "Software Engineer Intern",
+                "locationsText": "Pune, India", "externalPath": f"/job/Pune/Intern_R{key}"}]}
+        monkeypatch.setattr(employers, "_workday_page", lambda *_: page)
+        scan = fetch_source(WORKDAY)
+        assert not scan.complete and scan.baseline_ready
+        store.record_scan(sid, scan)
+        assert len(store.outbox()) == (0 if key == 11 else 1)
+    assert all(job["listing_state"] == "open" for job in store.list_jobs())
+
+
 def test_keka_uses_only_the_current_employers_public_feed(monkeypatch):
     token = "2840cd87-3b61-4050-ba39-8a239be56efe"
     calls = []
