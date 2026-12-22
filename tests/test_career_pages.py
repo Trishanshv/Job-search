@@ -158,12 +158,26 @@ def test_doctype_sitemap_is_ignored_and_never_marks_the_board_empty(site):
     assert len(calls) == 3
 
 
-def test_embedded_board_is_suggested_but_never_fetched_without_approval(site):
+@pytest.mark.parametrize(("url", "provider"), [
+    ("https://jobs.lever.co/sample", "Lever"),
+    ("https://boards.greenhouse.io/embed/job_board?for=sample", "Greenhouse"),
+])
+def test_embedded_board_is_suggested_but_never_fetched_without_approval(site, url, provider):
     routes, calls, _ = site
-    routes[ROOT] = '<iframe src="https://jobs.lever.co/sample"></iframe>'
+    routes[ROOT] = f'<iframe src="{url}"></iframe>'
     scan = fetch_source(SOURCE)
-    assert not scan.postings and "Lever" in scan.message and "sample" in scan.message
+    assert not scan.postings and provider in scan.message and "sample" in scan.message
     assert calls == [ROBOTS, ROOT]
+
+
+def test_rate_limit_interrupts_remaining_requests_but_keeps_verified_postings(site):
+    routes, calls, _ = site
+    routes[ROOT] = '<a href="one">One</a><a href="two">Two</a><a href="three">Three</a>'
+    routes[ROOT + "one"] = DETAIL
+    routes[ROOT + "two"] = 429, None, ""
+    scan = fetch_source(SOURCE)
+    assert len(scan.postings) == 1 and not scan.complete
+    assert calls == [ROBOTS, ROOT, ROOT + "one", ROOT + "two"]
 
 
 def test_bounded_scan_prioritizes_early_career_urls(site):

@@ -8,7 +8,7 @@ import json
 import re
 import socket
 import time
-from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import parse_qs, quote, unquote, urljoin, urlsplit, urlunsplit
 from urllib.robotparser import RobotFileParser
 from xml.etree import ElementTree
 
@@ -118,11 +118,14 @@ class _Site:
         if re.search(r"<(?:html|!doctype)\b", rules, re.I):
             raise SourceError("The employer returned a web page in place of robots.txt.")
         self.robots = RobotFileParser(robots_url)
-        self.robots.parse(rules.splitlines())
-        rate = self.robots.request_rate(USER_AGENT)
-        self.delay = max(0.25, self.robots.crawl_delay(USER_AGENT) or 0,
-                         rate.seconds / rate.requests if rate and rate.requests else 0)
-        self.next_request = time.monotonic() + self.delay
+        try:
+            self.robots.parse(rules.splitlines())
+            rate = self.robots.request_rate(USER_AGENT)
+            self.delay = max(0.25, self.robots.crawl_delay(USER_AGENT) or 0,
+                             rate.seconds / rate.requests if rate and rate.requests else 0)
+            self.next_request = time.monotonic() + self.delay
+        except (ValueError, OverflowError) as error:
+            raise SourceError("Could not verify the employer's robots.txt policy.") from error
 
     def get(self, url):
         for _ in range(4):
@@ -146,6 +149,8 @@ class _Site:
             if self.robots is None and status in {404, 410}:
                 return url, ""
             if status != 200:
+                if status in {429, 503}:
+                    self.remaining = 0
                 raise SourceError(f"Employer site returned HTTP {status}.")
             return url, text
         raise SourceError("Too many same-site redirects on the employer careers site.")
@@ -159,8 +164,11 @@ class _Page(HTMLParser):
         self.heading = []
         self.body = []
         self._json = self._hidden = self._heading = False
-        self.feed(text)
-        self.close()
+        try:
+            self.feed(text)
+            self.close()
+        except AssertionError as error:
+            raise SourceError("Malformed employer career page.") from error
 
     def handle_starttag(self, tag, attrs):
         attrs = dict(attrs)
@@ -194,6 +202,13 @@ class _Page(HTMLParser):
 
 def _official_board(url, employer):
     try:
+        parts = urlsplit(url)
+        if (parts.hostname in {"boards.greenhouse.io", "job-boards.greenhouse.io"}
+                and parts.path.startswith("/embed/")):
+            token, = parse_qs(parts.query).get("for", [])
+            if not re.fullmatch(r"[\w-]{1,100}", token, re.ASCII):
+                return None
+            return Source("greenhouse", token, employer).validated()
         board = Source("auto", url, employer).validated()
         return board if board.provider != "careerpage" else None
     except ValueError:
